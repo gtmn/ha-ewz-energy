@@ -94,25 +94,28 @@ def patch_urls(mein, energie):
 
 
 async def test_setup_with_mein_ewz_writes_statistics(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, mein, energie, patch_urls):
+    start = (dt_util.now(ZURICH) - timedelta(days=5)).date()
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id="a@b.ch",
         data={"email": "a@b.ch", "password": "pw", "source": "mein_ewz"},
-        options={"price": 0.3},
+        options={"price": 0.3, "time_of_use": True, "price_low": 0.2, "start_date": start.isoformat()},
     )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     state = next(iter(entry.runtime_data.lines.values()))
-    assert len(state.series.data) == 10 * 96, "the first fetch reads all 10 days the fake has"
+    first = datetime(start.year, start.month, start.day, tzinfo=ZURICH)
+    assert min(state.series.data) == int(first.timestamp()) + 900
+    assert len(state.series.data) == 5 * 96
     await async_wait_recording_done(hass)
-    ids = {"ewz_energy:consumption", "ewz_energy:consumption_cost"}
+    ids = {"ewz_energy:consumption", "ewz_energy:consumption_day", "ewz_energy:consumption_night", "ewz_energy:consumption_cost"}
     stats = await hass.async_add_executor_job(
         lambda: statistics_during_period(hass, dt_util.utcnow() - timedelta(days=30), None, ids, "hour", None, {"sum"})
     )
     total = stats["ewz_energy:consumption"][-1]["sum"]
-    assert abs(total - 10 * 24) < 1e-6  # 1 kWh an hour
-    assert abs(stats["ewz_energy:consumption_cost"][-1]["sum"] - total * 0.3) < 1e-6
+    assert abs(total - 5 * 24) < 1e-6  # 1 kWh an hour
+    assert abs(stats["ewz_energy:consumption_day"][-1]["sum"] + stats["ewz_energy:consumption_night"][-1]["sum"] - total) < 1e-6
     assert hass.states.get("sensor.ewz_verbrauch_last_15_minutes") is not None
 
 
@@ -150,6 +153,35 @@ async def test_range_before_the_available_data_is_cut_off(mein):
         assert len(values) == 10 * 96
         first_data = min(mein.values) - timedelta(minutes=15)
         assert all(datetime.fromisoformat(a) >= first_data for a, _b in mein.data_ranges), "no chunk before the data"
+
+
+async def test_moving_the_start_date_earlier_fetches_older_days(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, mein, energie, patch_urls):
+    start = (dt_util.now(ZURICH) - timedelta(days=3)).date()
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="a@b.ch",
+        data={"email": "a@b.ch", "password": "pw", "source": "mein_ewz"},
+        options={"price": 0.3, "start_date": start.isoformat()},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(next(iter(entry.runtime_data.lines.values())).series.data) == 3 * 96
+    # move it 7 days earlier (and earlier than any data: the fake has 10 days)
+    earlier = start - timedelta(days=30)
+    hass.config_entries.async_update_entry(entry, options={"price": 0.3, "start_date": earlier.isoformat()})
+    await hass.async_block_till_done()
+    state = next(iter(entry.runtime_data.lines.values()))
+    assert len(state.series.data) == 10 * 96, "all older days fetched"
+    await async_wait_recording_done(hass)
+    stats = await hass.async_add_executor_job(
+        lambda: statistics_during_period(hass, dt_util.utcnow() - timedelta(days=60), None, {"ewz_energy:consumption"}, "hour", None, {"sum"})
+    )
+    assert abs(stats["ewz_energy:consumption"][-1]["sum"] - 10 * 24) < 1e-6, "statistics rebuilt with the older days"
+    # a later refresh does not try the (empty) older range again
+    calls = len(mein.data_ranges)
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert all(datetime.fromisoformat(a) >= dt_util.now(ZURICH) - timedelta(days=5) for a, _b in mein.data_ranges[calls:])
 
 
 async def test_config_flow_switches_to_mein_ewz_when_refused(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, mein, energie, patch_urls):

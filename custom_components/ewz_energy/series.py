@@ -489,11 +489,6 @@ def _parse_meter_export(text: str) -> list[tuple[int, float, str]]:
     return rows
 
 
-def local_midnight_epoch(day: date) -> int:
-    """Return the UTC epoch of 00:00 Zurich time on ``day``."""
-    return int(datetime(day.year, day.month, day.day, tzinfo=PORTAL_TZ).timestamp())
-
-
 def day_bounds(now: datetime, days_back: int) -> tuple[datetime, datetime]:
     """Return (start, end) datetimes for a refresh: ``days_back`` days ago 00:00 to tomorrow 00:00 (Zurich)."""
     local = now.astimezone(PORTAL_TZ)

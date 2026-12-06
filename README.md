@@ -100,6 +100,18 @@ credit as its own source in the Energy dashboard, use `consumption_net` as the g
 cost statistic as its cost) and add `consumption_credited` as a solar panel. This is the bill's arithmetic,
 not measured production, and Home Assistant then counts the credited kWh as self-consumed solar.
 
+## Continuing after an earlier import
+
+If the Energy dashboard already has your ewz data from somewhere else (for example statistics imported from
+portal exports), set **First day to keep** (options, *General*) to the day after that data ends. The
+integration then fetches from that day on and never stores or publishes anything before it, so no day is
+counted twice. Moving the date later removes the older values and their statistics; moving it earlier
+fetches the missing older days once.
+
+`ewz_energy.import_csv` reads the portal's table export and also the meter export
+(`Date Time|Energy Value|Energy Unit|…`), from a file (`path`) or as pasted text (`content`).
+`ewz_energy.backfill` fetches up to 4,000 days back.
+
 ## Install
 
 HACS: add this repository as a custom repository (category *Integration*), install, restart.
@@ -138,18 +150,6 @@ action: ewz_energy.backfill
 data:
   days: 60
 ```
-
-## Continuing after an earlier import
-
-If the Energy dashboard already has your ewz data from somewhere else (for example statistics imported from
-portal exports), set **First day to keep** in the options to the day after that data ends. The integration
-then fetches from that day on and never stores or publishes anything before it, so no day is counted twice.
-Moving the date later removes the older values and their statistics; moving it earlier fetches the missing
-older days once.
-
-`ewz_energy.import_csv` reads the portal's table export and also the meter export
-(`Date Time|Energy Value|Energy Unit|…`), from a file (`path`) or as pasted text (`content`).
-`ewz_energy.backfill` fetches up to 4,000 days back.
 
 ## Privacy
 
