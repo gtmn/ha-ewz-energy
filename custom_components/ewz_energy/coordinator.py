@@ -22,10 +22,12 @@ from homeassistant.util import dt as dt_util
 from .api import EwzApiError, EwzAuthError, EwzClient, EwzConnectionError, MeasuringLine
 from .const import (
     BACKFILL_CHUNK_DAYS,
+    CONF_MONTHLY_FEE,
     CONF_PRICE,
     CONF_PRICE_LOW,
     CONF_REFRESH_HOUR,
     CONF_TIME_OF_USE,
+    DEFAULT_MONTHLY_FEE,
     DEFAULT_PRICE,
     DEFAULT_PRICE_LOW,
     DEFAULT_REFRESH_HOUR,
@@ -54,11 +56,13 @@ class LineState:
 
 
 def tariff_from_options(options: Mapping[str, Any]) -> Tariff:
-    """``price`` for every hour, or as the high tariff next to ``price_low`` when time of use is on."""
+    """``price`` for every hour, or as the high tariff next to ``price_low`` when time of use is on;
+    plus the optional monthly fee."""
     price = float(options.get(CONF_PRICE, DEFAULT_PRICE))
+    fee = float(options.get(CONF_MONTHLY_FEE) or DEFAULT_MONTHLY_FEE)
     if options.get(CONF_TIME_OF_USE):
-        return Tariff(price, float(options.get(CONF_PRICE_LOW, DEFAULT_PRICE_LOW)))
-    return Tariff(price)
+        return Tariff(price, float(options.get(CONF_PRICE_LOW, DEFAULT_PRICE_LOW)), fee)
+    return Tariff(price, monthly_fee=fee)
 
 
 def _slug(line: MeasuringLine, taken: set[str]) -> str:
@@ -114,7 +118,35 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
             if any(s not in current for s in stale):
                 get_instance(self.hass).async_clear_statistics([s for s in stale if s not in current])
             self._rebuild_stats = True
+        # Statistics published under other settings (the high/low kWh split after turning the
+        # tariff off) are cleared; everything current is rebuilt from the stored series.
+        if saved:
+            published = saved.get("published", {}).get("ids") or self._default_previous_ids()
+            current = set(self._statistic_ids())
+            stale = [i for i in published if i not in current]
+            if stale:
+                get_instance(self.hass).async_clear_statistics(stale)
         self._loaded = True
+
+    def _statistic_ids(self) -> list[str]:
+        """Return all statistic ids this entry publishes with the current settings."""
+        ids: list[str] = []
+        for state in self._lines.values():
+            ids.append(state.statistic_id)
+            if state.line.kind == "consumption":
+                ids.append(f"{state.statistic_id}_cost")
+                if self.tariff.time_of_use:
+                    ids += [f"{state.statistic_id}_day", f"{state.statistic_id}_night"]
+        return ids
+
+    def _default_previous_ids(self) -> list[str]:
+        """Return the ids a version without the ``published`` record wrote."""
+        ids: list[str] = []
+        for state in self._lines.values():
+            ids.append(state.statistic_id)
+            if state.line.kind == "consumption":
+                ids.append(f"{state.statistic_id}_cost")
+        return ids
 
     async def _discover_lines(self, saved: dict) -> list[MeasuringLine]:
         try:
@@ -128,7 +160,13 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         return lines
 
     async def _async_save(self) -> None:
-        await self._store.async_save({"stats_layout": STATS_LAYOUT, "series": {k: v.series.to_json() for k, v in self._lines.items()}})
+        await self._store.async_save(
+            {
+                "stats_layout": STATS_LAYOUT,
+                "published": {"ids": self._statistic_ids()},
+                "series": {k: v.series.to_json() for k, v in self._lines.items()},
+            }
+        )
 
     # ---- fetching ----------------------------------------------------
     async def _fetch_range(self, state: LineState, start: datetime, end: datetime) -> int | None:
@@ -194,6 +232,15 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
                  "unit_class": None, "unit_of_measurement": "CHF"},
                 cost_rows,  # type: ignore[arg-type]
             )
+            if self.tariff.time_of_use:
+                # kWh in the high and in the low tariff hours, adding up to the consumption
+                for suffix, label, high in (("day", "high tariff", True), ("night", "low tariff", False)):
+                    async_add_external_statistics(
+                        self.hass,
+                        {**metadata, "name": f"ewz {state.line.name} {label}",
+                         "statistic_id": f"{state.statistic_id}_{suffix}"},
+                        hourly_statistics(state.series, from_end, self.tariff, high),  # type: ignore[arg-type]
+                    )
 
     # ---- services ------------------------------------------------------
     async def async_import_rows(self, line_id: str, rows: list[tuple[int, float, str]]) -> int:

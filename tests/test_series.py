@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from custom_components.ewz_energy.api import format_portal_time, parse_mp_tree
 from custom_components.ewz_energy.coordinator import tariff_from_options
-from custom_components.ewz_energy.series import PORTAL_TZ, Series, Tariff, hourly_statistics, parse_portal_csv
+from custom_components.ewz_energy.series import PORTAL_TZ, Series, Tariff, hourly_statistics, hours_in_month, parse_portal_csv
 
 CSV = (
     "\ufeff;\"AZ_ZH_Test_8_CH1 / Wirk Abgabe\";;;\n"
@@ -141,3 +141,47 @@ def test_hourly_cost_prices_each_hour_and_stays_cumulative():
     # an incremental push from 05:xx (low) on continues the same running sum across the 06:00 change
     part = hourly_statistics(s, from_end=first_end + 900 * 5, tariff=t)
     assert part == cost[1:]
+
+
+def _midnight(d: date) -> int:
+    return int(datetime(d.year, d.month, d.day, tzinfo=PORTAL_TZ).timestamp())
+
+
+def _series_local(day: date, hours: range, kwh: float = 0.25) -> Series:
+    """Quarters of 0.25 kWh (1 kWh an hour) for the given local hours of ``day``."""
+    s = Series.empty()
+    midnight = _midnight(day)
+    s.merge([(midnight + h * 3600 + 900 * (q + 1), kwh, "W") for h in hours for q in range(4)])
+    return s
+
+
+def test_high_and_low_kwh_add_up_to_the_consumption():
+    s = _series_local(date(2026, 11, 11), range(0, 24))  # a Wednesday: 16 high hours, 8 low hours
+    t = Tariff(0.30, 0.20)
+    high = hourly_statistics(s, tariff=t, high=True)
+    low = hourly_statistics(s, tariff=t, high=False)
+    total = hourly_statistics(s)
+    assert abs(high[-1]["sum"] - 16) < 1e-9 and abs(low[-1]["sum"] - 8) < 1e-9
+    assert all(abs(h["sum"] + lo["sum"] - x["sum"]) < 1e-9 for h, lo, x in zip(high, low, total))
+    assert abs(hourly_statistics(s, tariff=t)[-1]["sum"] - (16 * 0.30 + 8 * 0.20)) < 1e-9
+
+
+def test_monthly_fee_is_spread_over_the_hours_of_the_month():
+    assert hours_in_month(_midnight(date(2026, 11, 11))) == 720
+    assert hours_in_month(_midnight(date(2026, 10, 11))) == 745  # clocks go back
+    assert hours_in_month(_midnight(date(2026, 3, 11))) == 743  # clocks go forward
+    # a whole month of data adds exactly one fee
+    s = Series.empty()
+    first = _midnight(date(2026, 11, 1))
+    s.merge([(first + 900 * (i + 1), 0.0, "W") for i in range(720 * 4)])
+    s.merge([(_midnight(date(2026, 12, 1)) + 900 * (i + 1), 0.0, "W") for i in range(4)])
+    rows = hourly_statistics(s, tariff=Tariff(0.3, monthly_fee=6.90))
+    november = [r for r in rows if r["start"].timestamp() < _midnight(date(2026, 12, 1))]
+    assert abs(november[-1]["sum"] - 6.90) < 1e-6
+    # without a fee the cost is the plain kWh price, as before
+    assert hourly_statistics(s, tariff=Tariff(0.3))[-1]["sum"] == 0.0
+
+
+def test_tariff_from_options_with_monthly_fee():
+    assert tariff_from_options({"monthly_fee": 7.46}) == Tariff(0.3093, monthly_fee=7.46)
+    assert tariff_from_options({"time_of_use": True, "monthly_fee": 7.46}) == Tariff(0.3093, 0.1719, 7.46)

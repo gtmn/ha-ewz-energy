@@ -17,10 +17,12 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from .api import EwzApiError, EwzAuthError, EwzClient, EwzConnectionError
 from .const import (
     BASE_URL,
+    CONF_MONTHLY_FEE,
     CONF_PRICE,
     CONF_PRICE_LOW,
     CONF_REFRESH_HOUR,
     CONF_TIME_OF_USE,
+    DEFAULT_MONTHLY_FEE,
     DEFAULT_PRICE,
     DEFAULT_PRICE_LOW,
     DEFAULT_REFRESH_HOUR,
@@ -104,7 +106,7 @@ PRICE = vol.All(vol.Coerce(float), vol.Range(min=0, max=5))
 
 
 class EwzOptionsFlow(OptionsFlow):
-    """Options: the daily refresh hour and the price(s) for the cost statistic."""
+    """Options: the daily refresh hour, the price(s) and the monthly fee for the cost statistic."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
@@ -120,6 +122,9 @@ class EwzOptionsFlow(OptionsFlow):
                     vol.Required(CONF_PRICE, default=current.get(CONF_PRICE, DEFAULT_PRICE)): PRICE,
                     vol.Required(CONF_TIME_OF_USE, default=current.get(CONF_TIME_OF_USE, False)): bool,
                     vol.Required(CONF_PRICE_LOW, default=current.get(CONF_PRICE_LOW, DEFAULT_PRICE_LOW)): PRICE,
+                    vol.Required(CONF_MONTHLY_FEE, default=current.get(CONF_MONTHLY_FEE, DEFAULT_MONTHLY_FEE)): vol.All(
+                        vol.Coerce(float), vol.Range(min=0, max=1000)
+                    ),
                 }
             ),
         )

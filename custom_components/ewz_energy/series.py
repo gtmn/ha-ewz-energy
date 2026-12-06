@@ -71,6 +71,12 @@ class Tariff:
 
     price: float  # the flat price, or the high-tariff price when ``low_price`` is set
     low_price: float | None = None
+    monthly_fee: float = 0.0  # CHF per local calendar month, spread evenly over its hours
+
+    @property
+    def time_of_use(self) -> bool:
+        """Return whether the high/low tariff applies (otherwise one flat price)."""
+        return self.low_price is not None
 
     def is_high(self, start: int) -> bool:
         """Return whether the hour or quarter starting at ``start`` (UTC epoch) is high tariff."""
@@ -83,8 +89,22 @@ class Tariff:
             return self.price
         return self.low_price
 
+    def fee_at(self, hour: int) -> float:
+        """Return the share of the monthly fee for the hour starting at ``hour`` (UTC epoch)."""
+        return self.monthly_fee / hours_in_month(hour) if self.monthly_fee else 0.0
 
-def hourly_statistics(series: Series, from_end: int | None = None, tariff: Tariff | None = None) -> list[dict]:
+
+def hours_in_month(hour: int) -> int:
+    """Return the number of hours in the local (Zurich) calendar month containing ``hour``."""
+    local = datetime.fromtimestamp(hour, PORTAL_TZ)
+    first = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    nxt = (first + timedelta(days=32)).replace(day=1)
+    return round((nxt.timestamp() - first.timestamp()) / HOUR)
+
+
+def hourly_statistics(
+    series: Series, from_end: int | None = None, tariff: Tariff | None = None, high: bool | None = None
+) -> list[dict]:
     """Build cumulative hourly statistics rows (``start``, ``state``, ``sum``).
 
     The running sum always starts at the first stored value, so the result is
@@ -92,7 +112,9 @@ def hourly_statistics(series: Series, from_end: int | None = None, tariff: Tarif
     (everything from the hour containing that value on).
 
     Without ``tariff`` the rows are energy (kWh); with it, each hour is priced by
-    :meth:`Tariff.price_at` and the rows are cost (CHF).
+    :meth:`Tariff.price_at` plus its share of the monthly fee and the rows are cost (CHF).
+    With ``tariff`` and ``high`` the rows are the kWh of only the high-tariff hours
+    (``high=True``) or only the low-tariff hours (``high=False``).
     """
     if not series.data:
         return []
@@ -111,7 +133,12 @@ def hourly_statistics(series: Series, from_end: int | None = None, tariff: Tarif
         if len(quarters) < 4 and hour == last_hour:
             continue
         amount = sum(quarters)
-        total += amount if tariff is None else amount * tariff.price_at(hour)
+        if tariff is None:
+            total += amount
+        elif high is not None:
+            total += amount if tariff.is_high(hour) == high else 0.0
+        else:
+            total += amount * tariff.price_at(hour) + tariff.fee_at(hour)
         if first_wanted is None or hour >= first_wanted:
             rows.append(
                 {

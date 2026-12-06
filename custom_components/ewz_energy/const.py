@@ -23,6 +23,10 @@ CONF_PRICE_LOW = "price_low"
 DEFAULT_PRICE_LOW = 0.1719
 HIGH_TARIFF_DAYS = frozenset(range(6))  # datetime.weekday(): Monday = 0 .. Saturday = 5
 HIGH_TARIFF_HOURS = range(6, 22)
+# Optional fixed monthly fee (CHF incl. VAT, e.g. the metering fee), added to the cost statistic
+# spread evenly over the hours of each local calendar month. 0 leaves it out.
+CONF_MONTHLY_FEE = "monthly_fee"
+DEFAULT_MONTHLY_FEE = 0.0
 
 # The portal publishes the previous day with a delay, so every refresh re-reads
 # the last few days and overwrites them (late or corrected values replace old ones).

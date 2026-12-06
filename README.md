@@ -45,8 +45,16 @@ of Zurich (energy, grid and levies):
 | High tariff | 26.25 | 0.2838 |
 | Low tariff | 15.90 | 0.1719 |
 
-Other products, Graubünden and the fixed monthly metering fee (not part of the cost statistic) are in
+Other products, Graubünden and the fixed monthly metering fee are in
 the [ewz tariff sheet](https://www.ewz.ch/dam/ewz/meinewz/Dokumentencenter/2026/Uebersicht_Tarife_ewz-2026.pdf).
+
+With the high/low tariff on, the consumption is also split in two kWh statistics that add up to it:
+`ewz_energy:consumption_day` (high-tariff hours) and `ewz_energy:consumption_night` (low-tariff hours),
+for comparing with the bill. They are removed again when the tariff is turned off.
+
+*Monthly fee* (optional, CHF incl. VAT, e.g. the metering fee) is added to the cost statistic, spread
+evenly over the hours of each local month, so a whole month adds exactly one fee.
+
 Changing a price or switching the tariff re-prices **all** stored data, including earlier years, at
 today's prices.
 

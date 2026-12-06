@@ -18,6 +18,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
 from custom_components.ewz_energy.const import DOMAIN
+from custom_components.ewz_energy.series import hours_in_month
 
 from .fake_portal import FakePortal
 
@@ -209,7 +210,7 @@ async def _set_options(hass, entry, options: dict) -> dict:
 async def test_time_of_use_reprices_cost_and_back(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
     entry = await _setup(hass, portal)
     await _set_options(hass, entry, {"refresh_hour": 1, "price": 0.3, "time_of_use": True, "price_low": 0.2})
-    assert entry.options == {"refresh_hour": 1, "price": 0.3, "time_of_use": True, "price_low": 0.2}
+    assert entry.options == {"refresh_hour": 1, "price": 0.3, "time_of_use": True, "price_low": 0.2, "monthly_fee": 0.0}
     energy, cost = await _last_sums(hass)
     # Independent of the code under test: price every stored quarter by its local start time.
     zurich = ZoneInfo("Europe/Zurich")
@@ -225,3 +226,30 @@ async def test_time_of_use_reprices_cost_and_back(recorder_mock: Recorder, hass:
     assert entry.options["price_low"] == 0.2 and entry.options["time_of_use"] is False
     energy, cost = await _last_sums(hass)
     assert abs(cost - energy * 0.25) < 1e-6
+
+
+async def _stats(hass, ids):
+    await async_wait_recording_done(hass)
+    return await hass.async_add_executor_job(
+        lambda: statistics_during_period(
+            hass, dt_util.utcnow() - timedelta(days=60), None, set(ids), "hour", None, {"sum"}
+        )
+    )
+
+
+async def test_high_low_kwh_statistics_and_monthly_fee(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
+    entry = await _setup(hass, portal)
+    await _set_options(hass, entry, {"refresh_hour": 1, "price": 0.3, "time_of_use": True, "price_low": 0.2, "monthly_fee": 7.2})
+    ids = ["ewz_energy:consumption", "ewz_energy:consumption_cost", "ewz_energy:consumption_day", "ewz_energy:consumption_night"]
+    stats = await _stats(hass, ids)
+    total, cost, high, low = (stats[i][-1]["sum"] for i in ids)
+    assert high > 0 and low > 0 and abs(high + low - total) < 1e-6
+    # the fee: each hour with data gets 7.20 divided by the hours of its local month
+    fee = sum(7.2 / hours_in_month(int(r["start"])) for r in stats["ewz_energy:consumption"])
+    assert fee > 0 and abs(cost - (high * 0.3 + low * 0.2 + fee)) < 1e-6
+
+    # back to one flat price: the high/low statistics are cleared, the cost is repriced
+    await _set_options(hass, entry, {"refresh_hour": 1, "price": 0.25, "time_of_use": False, "price_low": 0.2, "monthly_fee": 0})
+    stats = await _stats(hass, ids)
+    assert "ewz_energy:consumption_day" not in stats and "ewz_energy:consumption_night" not in stats
+    assert abs(stats["ewz_energy:consumption_cost"][-1]["sum"] - stats["ewz_energy:consumption"][-1]["sum"] * 0.25) < 1e-6
