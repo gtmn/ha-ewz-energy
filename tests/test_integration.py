@@ -176,7 +176,9 @@ async def test_config_flow_ok_and_errors(recorder_mock: Recorder, hass: HomeAssi
 async def test_options_interval(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
     entry = await _setup(hass, portal)
     res = await hass.config_entries.options.async_init(entry.entry_id)
-    res = await hass.config_entries.options.async_configure(res["flow_id"], {"refresh_hour": 3, "price": 0.3})
+    assert res["type"] == "menu" and "remove_period" not in res["menu_options"]
+    res = await hass.config_entries.options.async_configure(res["flow_id"], {"next_step_id": "general"})
+    res = await hass.config_entries.options.async_configure(res["flow_id"], {"refresh_hour": 3})
     await hass.async_block_till_done()
     assert entry.options["refresh_hour"] == 3
     assert entry.runtime_data.refresh_hour == 3 and entry.runtime_data.update_interval is None
@@ -199,18 +201,30 @@ async def test_cost_statistic(recorder_mock: Recorder, hass: HomeAssistant, enab
     assert e > 0 and abs(c - e * 0.3093) < 1e-6
 
 
-async def _set_options(hass, entry, options: dict) -> dict:
+async def _options(hass, entry, step: str, data: dict) -> dict:
+    """Run one options menu step; ``period`` picks the period for edit_period / remove_period."""
+    data = dict(data)
     res = await hass.config_entries.options.async_init(entry.entry_id)
-    res = await hass.config_entries.options.async_configure(res["flow_id"], options)
-    assert res["type"] == "create_entry"
+    res = await hass.config_entries.options.async_configure(res["flow_id"], {"next_step_id": step})
+    if step in ("edit_period", "remove_period"):
+        res = await hass.config_entries.options.async_configure(res["flow_id"], {"period": data.pop("period")})
+    if res["type"] != "create_entry":
+        res = await hass.config_entries.options.async_configure(res["flow_id"], data)
     await hass.async_block_till_done()
+    return res
+
+
+async def _set_options(hass, entry, prices: dict) -> dict:
+    """Change the prices of the first (here: only) price period."""
+    res = await _options(hass, entry, "edit_period", {"period": "0", **prices})
+    assert res["type"] == "create_entry"
     return res
 
 
 async def test_time_of_use_reprices_cost_and_back(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
     entry = await _setup(hass, portal)
-    await _set_options(hass, entry, {"refresh_hour": 1, "price": 0.3, "time_of_use": True, "price_low": 0.2})
-    assert entry.options == {"refresh_hour": 1, "price": 0.3, "time_of_use": True, "price_low": 0.2, "monthly_fee": 0.0}
+    await _set_options(hass, entry, {"price": 0.3, "time_of_use": True, "price_low": 0.2})
+    assert entry.options == {"periods": [{"valid_from": None, "price": 0.3, "time_of_use": True, "price_low": 0.2, "monthly_fee": 0.0}]}
     energy, cost = await _last_sums(hass)
     # Independent of the code under test: price every stored quarter by its local start time.
     zurich = ZoneInfo("Europe/Zurich")
@@ -222,8 +236,9 @@ async def test_time_of_use_reprices_cost_and_back(recorder_mock: Recorder, hass:
     assert abs(cost - expected) < 1e-6
 
     # Switching back re-prices everything flat and keeps the low price for next time.
-    await _set_options(hass, entry, {"refresh_hour": 1, "price": 0.25, "time_of_use": False, "price_low": 0.2})
-    assert entry.options["price_low"] == 0.2 and entry.options["time_of_use"] is False
+    await _set_options(hass, entry, {"price": 0.25, "time_of_use": False, "price_low": 0.2})
+    period = entry.options["periods"][0]
+    assert period["price_low"] == 0.2 and period["time_of_use"] is False
     energy, cost = await _last_sums(hass)
     assert abs(cost - energy * 0.25) < 1e-6
 
@@ -239,7 +254,7 @@ async def _stats(hass, ids):
 
 async def test_high_low_kwh_statistics_and_monthly_fee(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
     entry = await _setup(hass, portal)
-    await _set_options(hass, entry, {"refresh_hour": 1, "price": 0.3, "time_of_use": True, "price_low": 0.2, "monthly_fee": 7.2})
+    await _set_options(hass, entry, {"price": 0.3, "time_of_use": True, "price_low": 0.2, "monthly_fee": 7.2})
     ids = ["ewz_energy:consumption", "ewz_energy:consumption_cost", "ewz_energy:consumption_day", "ewz_energy:consumption_night"]
     stats = await _stats(hass, ids)
     total, cost, high, low = (stats[i][-1]["sum"] for i in ids)
@@ -249,7 +264,43 @@ async def test_high_low_kwh_statistics_and_monthly_fee(recorder_mock: Recorder, 
     assert fee > 0 and abs(cost - (high * 0.3 + low * 0.2 + fee)) < 1e-6
 
     # back to one flat price: the high/low statistics are cleared, the cost is repriced
-    await _set_options(hass, entry, {"refresh_hour": 1, "price": 0.25, "time_of_use": False, "price_low": 0.2, "monthly_fee": 0})
+    await _set_options(hass, entry, {"price": 0.25, "time_of_use": False, "price_low": 0.2, "monthly_fee": 0})
     stats = await _stats(hass, ids)
     assert "ewz_energy:consumption_day" not in stats and "ewz_energy:consumption_night" not in stats
     assert abs(stats["ewz_energy:consumption_cost"][-1]["sum"] - stats["ewz_energy:consumption"][-1]["sum"] * 0.25) < 1e-6
+
+
+async def test_price_periods_through_the_options_menu(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"email": portal.email, "password": portal.password}, unique_id="a@b.ch",
+        options={"price": 0.3, "refresh_hour": 1},  # saved before price periods: one tariff in the options
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    stats = await _stats(hass, ["ewz_energy:consumption", "ewz_energy:consumption_cost"])
+    kwh = stats["ewz_energy:consumption"][-1]["sum"]
+    assert abs(stats["ewz_energy:consumption_cost"][-1]["sum"] - kwh * 0.3) < 1e-6
+
+    # a period from two days ago on: only the hours from then are repriced
+    zurich = ZoneInfo("Europe/Zurich")
+    frm = (dt_util.now(zurich) - timedelta(days=2)).date()
+    res = await _options(hass, entry, "add_period", {"valid_from": frm.isoformat(), "price": 0.5})
+    assert res["type"] == "create_entry"
+    assert [p["valid_from"] for p in entry.options["periods"]] == [None, frm.isoformat()]
+    assert "price" not in entry.options, "the tariff keys moved into the periods"
+    cut = datetime(frm.year, frm.month, frm.day, tzinfo=zurich).timestamp()
+    series = next(iter(entry.runtime_data.lines.values())).series
+    before = sum(v for t, (v, _s) in series.data.items() if t - 900 < cut)
+    after = kwh - before
+    stats = await _stats(hass, ["ewz_energy:consumption_cost"])
+    assert abs(stats["ewz_energy:consumption_cost"][-1]["sum"] - (before * 0.3 + after * 0.5)) < 1e-4
+
+    # change the first period, then remove the second
+    await _options(hass, entry, "edit_period", {"period": "0", "price": 0.2})
+    assert entry.options["periods"][0]["price"] == 0.2 and entry.options["periods"][0]["valid_from"] is None
+    await _options(hass, entry, "remove_period", {"period": "1"})
+    assert [p["valid_from"] for p in entry.options["periods"]] == [None]
+    stats = await _stats(hass, ["ewz_energy:consumption_cost"])
+    assert abs(stats["ewz_energy:consumption_cost"][-1]["sum"] - kwh * 0.2) < 1e-4
+    assert entry.options["refresh_hour"] == 1, "general options survive"

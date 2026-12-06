@@ -27,8 +27,33 @@
     "step": {
       "init": {
         "title": "ewz Energy options",
-        "data": { "price": "Price (CHF/kWh incl. VAT); the high tariff with high/low tariff on", "refresh_hour": "Daily refresh hour (0-23, local time)", "time_of_use": "High/low tariff", "price_low": "Low-tariff price (CHF/kWh incl. VAT)", "monthly_fee": "Monthly fee (CHF incl. VAT)" },
-        "data_description": { "price": "Used for the cost statistic ewz_energy:consumption_cost shown in the Energy dashboard. Changing a price re-prices all stored data.", "refresh_hour": "The portal publishes the previous day after midnight, so the integration asks once a day (default 01:00).", "time_of_use": "Price each hour by the ewz tariff time: the price above for the high tariff (Monday to Saturday 06:00-22:00), the low-tariff price for all other hours.", "price_low": "Only used with the high/low tariff. As on your ewz tariff (energy, grid and levies; without the fixed monthly metering fee).", "monthly_fee": "Optional fixed fee per month, e.g. the metering fee: added to the cost statistic, spread evenly over the hours of each month. 0 leaves it out." }
+        "menu_options": { "general": "General: refresh hour", "add_period": "Add a price period (prices from a date on)", "edit_period": "Change a price period", "remove_period": "Remove a price period" }
+      },
+      "general": {
+        "title": "General",
+        "data": { "refresh_hour": "Daily refresh hour (0-23, local time)" },
+        "data_description": { "refresh_hour": "The portal publishes the previous day after midnight, so the integration asks once a day (default 01:00)." }
+      },
+      "add_period": {
+        "title": "Add a price period",
+        "description": "Prices that apply from a date on, e.g. the new year's tariff. Earlier hours keep the prices of their own period. Prefilled with the newest period.",
+        "data": { "valid_from": "Valid from", "price": "Price (CHF/kWh incl. VAT); the high tariff with high/low tariff on", "time_of_use": "High/low tariff", "price_low": "Low-tariff price (CHF/kWh incl. VAT)", "monthly_fee": "Monthly fee (CHF incl. VAT)" },
+        "data_description": { "valid_from": "Local date from which these prices apply (the day itself included).", "price": "Used for the cost statistic ewz_energy:consumption_cost shown in the Energy dashboard.", "time_of_use": "Price each hour by the ewz tariff time: the price above for the high tariff (Monday to Saturday 06:00-22:00), the low-tariff price for all other hours. Also adds the kWh statistics ewz_energy:consumption_day (high tariff) and ewz_energy:consumption_night (low tariff).", "price_low": "Only used with the high/low tariff. As on your ewz tariff (energy, grid and levies; without the fixed monthly metering fee).", "monthly_fee": "Optional fixed fee per month, e.g. the metering fee: added to the cost statistic, spread evenly over the hours of each month. 0 leaves it out." }
+      },
+      "edit_period": {
+        "title": "Change a price period",
+        "data": { "period": "Period" }
+      },
+      "edit_period_values": {
+        "title": "Change prices",
+        "description": "Period {period}. Saving recalculates the cost of the hours in this period.",
+        "data": { "price": "Price (CHF/kWh incl. VAT); the high tariff with high/low tariff on", "time_of_use": "High/low tariff", "price_low": "Low-tariff price (CHF/kWh incl. VAT)", "monthly_fee": "Monthly fee (CHF incl. VAT)" },
+        "data_description": { "price": "Used for the cost statistic ewz_energy:consumption_cost shown in the Energy dashboard.", "time_of_use": "Price each hour by the ewz tariff time: the price above for the high tariff (Monday to Saturday 06:00-22:00), the low-tariff price for all other hours. Also adds the kWh statistics ewz_energy:consumption_day (high tariff) and ewz_energy:consumption_night (low tariff).", "price_low": "Only used with the high/low tariff. As on your ewz tariff (energy, grid and levies; without the fixed monthly metering fee).", "monthly_fee": "Optional fixed fee per month, e.g. the metering fee: added to the cost statistic, spread evenly over the hours of each month. 0 leaves it out." }
+      },
+      "remove_period": {
+        "title": "Remove a price period",
+        "description": "Its hours then use the period before it (or the first one).",
+        "data": { "period": "Period" }
       }
     }
   },

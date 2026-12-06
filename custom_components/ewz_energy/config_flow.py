@@ -13,20 +13,24 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.selector import DateSelector, SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
 from .api import EwzApiError, EwzAuthError, EwzClient, EwzConnectionError
 from .const import (
     BASE_URL,
     CONF_MONTHLY_FEE,
+    CONF_PERIODS,
     CONF_PRICE,
     CONF_PRICE_LOW,
     CONF_REFRESH_HOUR,
     CONF_TIME_OF_USE,
+    CONF_VALID_FROM,
     DEFAULT_MONTHLY_FEE,
     DEFAULT_PRICE,
     DEFAULT_PRICE_LOW,
     DEFAULT_REFRESH_HOUR,
     DOMAIN,
+    TARIFF_KEYS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -103,28 +107,116 @@ class EwzConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 PRICE = vol.All(vol.Coerce(float), vol.Range(min=0, max=5))
+FEE = vol.All(vol.Coerce(float), vol.Range(min=0, max=1000))
+
+
+def _tariff_schema(current: Mapping[str, Any]) -> dict:
+    """The fields of one tariff (one price period)."""
+    return {
+        vol.Required(CONF_PRICE, default=current.get(CONF_PRICE, DEFAULT_PRICE)): PRICE,
+        vol.Required(CONF_TIME_OF_USE, default=current.get(CONF_TIME_OF_USE, False)): bool,
+        vol.Required(CONF_PRICE_LOW, default=current.get(CONF_PRICE_LOW, DEFAULT_PRICE_LOW)): PRICE,
+        vol.Required(CONF_MONTHLY_FEE, default=current.get(CONF_MONTHLY_FEE, DEFAULT_MONTHLY_FEE)): FEE,
+    }
 
 
 class EwzOptionsFlow(OptionsFlow):
-    """Options: the daily refresh hour, the price(s) and the monthly fee for the cost statistic."""
+    """Options menu: general settings, and price periods (each valid from a date on)."""
 
+    def __init__(self) -> None:
+        self._edit_index: int | None = None
+
+    # ---- helpers -------------------------------------------------------------------------------
+    def _periods(self) -> list[dict[str, Any]]:
+        """Return the price periods; entries from before periods keep one tariff in the options."""
+        opts = self.config_entry.options
+        if opts.get(CONF_PERIODS):
+            return [dict(p) for p in opts[CONF_PERIODS]]
+        return [{CONF_VALID_FROM: None, **{k: opts[k] for k in TARIFF_KEYS if k in opts}}]
+
+    def _save(self, periods: list[dict[str, Any]] | None = None, general: dict[str, Any] | None = None) -> ConfigFlowResult:
+        opts = {k: v for k, v in self.config_entry.options.items() if k not in TARIFF_KEYS}
+        if general is not None:
+            opts.update(general)
+        periods = self._periods() if periods is None else periods
+        opts[CONF_PERIODS] = sorted(periods, key=lambda p: p.get(CONF_VALID_FROM) or "")
+        return self.async_create_entry(data=opts)
+
+    @staticmethod
+    def _label(period: Mapping[str, Any]) -> str:
+        frm = period.get(CONF_VALID_FROM) or "start"
+        prices = f"{period.get(CONF_PRICE, DEFAULT_PRICE)}"
+        if period.get(CONF_TIME_OF_USE):
+            prices += f" / {period.get(CONF_PRICE_LOW, DEFAULT_PRICE_LOW)}"
+        return f"{frm}: {prices} CHF/kWh, {period.get(CONF_MONTHLY_FEE, DEFAULT_MONTHLY_FEE)} CHF/month"
+
+    def _period_selector(self) -> SelectSelector:
+        return SelectSelector(
+            SelectSelectorConfig(
+                options=[{"value": str(i), "label": self._label(p)} for i, p in enumerate(self._periods())],
+                mode=SelectSelectorMode.LIST,
+            )
+        )
+
+    # ---- steps ---------------------------------------------------------------------------------
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        menu = ["general", "add_period", "edit_period"]
+        if len(self._periods()) > 1:
+            menu.append("remove_period")
+        return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_general(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self._save(general=user_input)
         current = self.config_entry.options
         return self.async_show_form(
-            step_id="init",
+            step_id="general",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_REFRESH_HOUR, default=current.get(CONF_REFRESH_HOUR, DEFAULT_REFRESH_HOUR)): vol.All(
                         vol.Coerce(int), vol.Range(min=0, max=23)
                     ),
-                    vol.Required(CONF_PRICE, default=current.get(CONF_PRICE, DEFAULT_PRICE)): PRICE,
-                    vol.Required(CONF_TIME_OF_USE, default=current.get(CONF_TIME_OF_USE, False)): bool,
-                    vol.Required(CONF_PRICE_LOW, default=current.get(CONF_PRICE_LOW, DEFAULT_PRICE_LOW)): PRICE,
-                    vol.Required(CONF_MONTHLY_FEE, default=current.get(CONF_MONTHLY_FEE, DEFAULT_MONTHLY_FEE)): vol.All(
-                        vol.Coerce(float), vol.Range(min=0, max=1000)
-                    ),
                 }
             ),
+        )
+
+    async def async_step_add_period(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """A new price period from a date on; earlier hours keep their prices."""
+        if user_input is not None:
+            periods = [p for p in self._periods() if p.get(CONF_VALID_FROM) != user_input[CONF_VALID_FROM]]
+            return self._save(periods=[*periods, dict(user_input)])
+        newest = sorted(self._periods(), key=lambda p: p.get(CONF_VALID_FROM) or "")[-1]
+        return self.async_show_form(
+            step_id="add_period",
+            data_schema=vol.Schema({vol.Required(CONF_VALID_FROM): DateSelector(), **_tariff_schema(newest)}),
+        )
+
+    async def async_step_edit_period(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            self._edit_index = int(user_input["period"])
+            return await self.async_step_edit_period_values()
+        return self.async_show_form(
+            step_id="edit_period", data_schema=vol.Schema({vol.Required("period"): self._period_selector()})
+        )
+
+    async def async_step_edit_period_values(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        periods = self._periods()
+        assert self._edit_index is not None
+        period = periods[self._edit_index]
+        if user_input is not None:
+            periods[self._edit_index] = {CONF_VALID_FROM: period.get(CONF_VALID_FROM), **user_input}
+            return self._save(periods=periods)
+        return self.async_show_form(
+            step_id="edit_period_values",
+            data_schema=vol.Schema(_tariff_schema(period)),
+            description_placeholders={"period": self._label(period)},
+        )
+
+    async def async_step_remove_period(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            periods = self._periods()
+            del periods[int(user_input["period"])]
+            return self._save(periods=periods)
+        return self.async_show_form(
+            step_id="remove_period", data_schema=vol.Schema({vol.Required("period"): self._period_selector()})
         )

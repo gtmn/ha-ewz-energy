@@ -32,19 +32,67 @@
     "step": {
       "init": {
         "title": "ewz Energy Optionen",
+        "menu_options": {
+          "general": "Allgemein: Abfragezeit",
+          "add_period": "Preisperiode hinzufügen (Preise ab einem Datum)",
+          "edit_period": "Preisperiode ändern",
+          "remove_period": "Preisperiode entfernen"
+        }
+      },
+      "general": {
+        "title": "Allgemein",
         "data": {
+          "refresh_hour": "Tägliche Aktualisierung um (Stunde 0-23)"
+        },
+        "data_description": {
+          "refresh_hour": "Das Portal veröffentlicht den Vortag nach Mitternacht, daher wird einmal täglich abgefragt (Standard 01:00)."
+        }
+      },
+      "add_period": {
+        "title": "Preisperiode hinzufügen",
+        "description": "Preise, die ab einem Datum gelten, z. B. der Tarif des neuen Jahres. Frühere Stunden behalten die Preise ihrer Periode. Vorausgefüllt mit der neusten Periode.",
+        "data": {
+          "valid_from": "Gültig ab",
           "price": "Preis (CHF/kWh inkl. MwSt.); mit Hoch-/Niedertarif der Hochtarif",
-          "refresh_hour": "Tägliche Aktualisierung um (Stunde 0-23)",
           "time_of_use": "Hoch-/Niedertarif",
           "price_low": "Niedertarifpreis (CHF/kWh inkl. MwSt.)",
           "monthly_fee": "Monatliche Gebühr (CHF inkl. MwSt.)"
         },
         "data_description": {
-          "price": "Für die Kostenstatistik ewz_energy:consumption_cost im Energie-Dashboard. Eine Preisänderung bewertet alle gespeicherten Daten neu.",
-          "refresh_hour": "Das Portal veröffentlicht den Vortag nach Mitternacht, daher wird einmal täglich abgefragt (Standard 01:00).",
-          "time_of_use": "Jede Stunde nach den ewz-Tarifzeiten bepreisen: der Preis oben im Hochtarif (Montag bis Samstag 06.00-22.00 Uhr), der Niedertarifpreis in allen übrigen Stunden.",
+          "valid_from": "Datum (Ortszeit), ab dem diese Preise gelten, der Tag selbst eingeschlossen.",
+          "price": "Für die Kostenstatistik ewz_energy:consumption_cost im Energie-Dashboard.",
+          "time_of_use": "Jede Stunde nach den ewz-Tarifzeiten bepreisen: der Preis oben im Hochtarif (Montag bis Samstag 06.00-22.00 Uhr), der Niedertarifpreis in allen übrigen Stunden. Zusätzlich entstehen die kWh-Statistiken ewz_energy:consumption_day (Hochtarif) und ewz_energy:consumption_night (Niedertarif).",
           "price_low": "Nur mit Hoch-/Niedertarif. Wie auf Ihrem ewz-Tarif (Energie, Netz und Abgaben; ohne die feste monatliche Messgebühr).",
           "monthly_fee": "Optionale feste Gebühr pro Monat, z. B. die Messgebühr: wird zur Kostenstatistik addiert, gleichmässig auf die Stunden jedes Monats verteilt. 0 lässt sie weg."
+        }
+      },
+      "edit_period": {
+        "title": "Preisperiode ändern",
+        "data": {
+          "period": "Periode"
+        }
+      },
+      "edit_period_values": {
+        "title": "Preise ändern",
+        "description": "Periode {period}. Beim Speichern werden die Kosten der Stunden dieser Periode neu berechnet.",
+        "data": {
+          "price": "Preis (CHF/kWh inkl. MwSt.); mit Hoch-/Niedertarif der Hochtarif",
+          "time_of_use": "Hoch-/Niedertarif",
+          "price_low": "Niedertarifpreis (CHF/kWh inkl. MwSt.)",
+          "monthly_fee": "Monatliche Gebühr (CHF inkl. MwSt.)"
+        },
+        "data_description": {
+          "price": "Für die Kostenstatistik ewz_energy:consumption_cost im Energie-Dashboard.",
+          "time_of_use": "Jede Stunde nach den ewz-Tarifzeiten bepreisen: der Preis oben im Hochtarif (Montag bis Samstag 06.00-22.00 Uhr), der Niedertarifpreis in allen übrigen Stunden. Zusätzlich entstehen die kWh-Statistiken ewz_energy:consumption_day (Hochtarif) und ewz_energy:consumption_night (Niedertarif).",
+          "price_low": "Nur mit Hoch-/Niedertarif. Wie auf Ihrem ewz-Tarif (Energie, Netz und Abgaben; ohne die feste monatliche Messgebühr).",
+          "monthly_fee": "Optionale feste Gebühr pro Monat, z. B. die Messgebühr: wird zur Kostenstatistik addiert, gleichmässig auf die Stunden jedes Monats verteilt. 0 lässt sie weg."
+        }
+      },
+      "remove_period": {
+        "title": "Preisperiode entfernen",
+        "description": "Ihre Stunden verwenden danach die Periode davor (oder die erste).",
+        "data": {
+          "period": "Periode"
         }
       }
     }

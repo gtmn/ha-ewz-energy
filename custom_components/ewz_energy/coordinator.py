@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -23,10 +23,12 @@ from .api import EwzApiError, EwzAuthError, EwzClient, EwzConnectionError, Measu
 from .const import (
     BACKFILL_CHUNK_DAYS,
     CONF_MONTHLY_FEE,
+    CONF_PERIODS,
     CONF_PRICE,
     CONF_PRICE_LOW,
     CONF_REFRESH_HOUR,
     CONF_TIME_OF_USE,
+    CONF_VALID_FROM,
     DEFAULT_MONTHLY_FEE,
     DEFAULT_PRICE,
     DEFAULT_PRICE_LOW,
@@ -38,7 +40,7 @@ from .const import (
     STATS_LAYOUT,
     STORAGE_VERSION,
 )
-from .series import Series, Tariff, day_bounds, hourly_statistics
+from .series import Series, Tariff, TariffSchedule, day_bounds, hourly_statistics, local_midnight_epoch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,6 +67,24 @@ def tariff_from_options(options: Mapping[str, Any]) -> Tariff:
     return Tariff(price, monthly_fee=fee)
 
 
+def schedule_from_options(options: Mapping[str, Any]) -> TariffSchedule:
+    """Build the price periods from the options.
+
+    ``options["periods"]`` is a list of tariffs, each with ``valid_from`` (YYYY-MM-DD or None).
+    Entries saved before price periods keep one tariff directly in the options: one period for all time.
+    """
+    raw = options.get(CONF_PERIODS)
+    if not raw:
+        return TariffSchedule(((None, tariff_from_options(options)),))
+    periods: list[tuple[int | None, Tariff]] = []
+    for item in raw:
+        frm = item.get(CONF_VALID_FROM)
+        start = local_midnight_epoch(date.fromisoformat(frm)) if frm else None
+        periods.append((start, tariff_from_options(item)))
+    periods.sort(key=lambda p: -1 if p[0] is None else p[0])
+    return TariffSchedule(tuple(periods))
+
+
 def _slug(line: MeasuringLine, taken: set[str]) -> str:
     base = {"return": "return", "consumption": "consumption"}.get(line.kind, f"line_{line.line_id}")
     slug, n = base, 2
@@ -83,7 +103,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         # No fixed interval: the portal has the previous day only after midnight, so ask once a
         # day at ``refresh_hour`` (default 01:00 local time).
         super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=None)
-        self.tariff = tariff_from_options(entry.options)
+        self.tariff = schedule_from_options(entry.options)
         self.refresh_hour = int(entry.options.get(CONF_REFRESH_HOUR, DEFAULT_REFRESH_HOUR))
         entry.async_on_unload(
             async_track_time_change(hass, self._scheduled_refresh, hour=self.refresh_hour, minute=0, second=0)

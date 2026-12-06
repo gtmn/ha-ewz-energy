@@ -28,6 +28,12 @@ HIGH_TARIFF_HOURS = range(6, 22)
 CONF_MONTHLY_FEE = "monthly_fee"
 DEFAULT_MONTHLY_FEE = 0.0
 
+# Prices that change over time: a list of tariffs (the keys below), each with the local date it
+# applies from (YYYY-MM-DD; None for the first, open-start period).
+CONF_PERIODS = "periods"
+CONF_VALID_FROM = "valid_from"
+TARIFF_KEYS = (CONF_PRICE, CONF_TIME_OF_USE, CONF_PRICE_LOW, CONF_MONTHLY_FEE)
+
 # The portal publishes the previous day with a delay, so every refresh re-reads
 # the last few days and overwrites them (late or corrected values replace old ones).
 REFRESH_OVERLAP = timedelta(days=3)

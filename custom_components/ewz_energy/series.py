@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 from typing import Iterable
 from zoneinfo import ZoneInfo
@@ -94,6 +94,47 @@ class Tariff:
         return self.monthly_fee / hours_in_month(hour) if self.monthly_fee else 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class TariffSchedule:
+    """Tariffs that change over time: each period applies from its local start date on.
+
+    ``periods`` is sorted by start; the first may have start None (everything before the next
+    period). Hours before the first dated period use the first period too. Each hour is priced
+    by the period valid at its start, so earlier hours keep their prices when a new period is added.
+    """
+
+    periods: tuple[tuple[int | None, Tariff], ...]
+
+    def at(self, t: int) -> Tariff:
+        """Return the tariff valid at ``t`` (UTC epoch)."""
+        chosen = self.periods[0][1]
+        for start, tariff in self.periods:
+            if start is None or start <= t:
+                chosen = tariff
+            else:
+                break
+        return chosen
+
+    @property
+    def time_of_use(self) -> bool:
+        """Return whether any period uses the high/low tariff."""
+        return any(t.time_of_use for _s, t in self.periods)
+
+    def is_high(self, start: int) -> bool:
+        return self.at(start).is_high(start)
+
+    def price_at(self, start: int) -> float:
+        return self.at(start).price_at(start)
+
+    def fee_at(self, hour: int) -> float:
+        return self.at(hour).fee_at(hour)
+
+
+def local_midnight_epoch(day: date) -> int:
+    """Return the UTC epoch of 00:00 Zurich time on ``day``."""
+    return int(datetime(day.year, day.month, day.day, tzinfo=PORTAL_TZ).timestamp())
+
+
 def hours_in_month(hour: int) -> int:
     """Return the number of hours in the local (Zurich) calendar month containing ``hour``."""
     local = datetime.fromtimestamp(hour, PORTAL_TZ)
@@ -103,7 +144,10 @@ def hours_in_month(hour: int) -> int:
 
 
 def hourly_statistics(
-    series: Series, from_end: int | None = None, tariff: Tariff | None = None, high: bool | None = None
+    series: Series,
+    from_end: int | None = None,
+    tariff: Tariff | TariffSchedule | None = None,
+    high: bool | None = None,
 ) -> list[dict]:
     """Build cumulative hourly statistics rows (``start``, ``state``, ``sum``).
 

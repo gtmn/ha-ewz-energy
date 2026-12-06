@@ -185,3 +185,55 @@ def test_monthly_fee_is_spread_over_the_hours_of_the_month():
 def test_tariff_from_options_with_monthly_fee():
     assert tariff_from_options({"monthly_fee": 7.46}) == Tariff(0.3093, monthly_fee=7.46)
     assert tariff_from_options({"time_of_use": True, "monthly_fee": 7.46}) == Tariff(0.3093, 0.1719, 7.46)
+
+
+# ---- price periods ------------------------------------------------------------------------
+
+from custom_components.ewz_energy.coordinator import schedule_from_options  # noqa: E402
+from custom_components.ewz_energy.series import TariffSchedule  # noqa: E402
+
+
+def test_schedule_prices_each_hour_by_its_period():
+    s = _series_local(date(2026, 12, 31), range(0, 24))  # Thursday, 16 high + 8 low hours
+    s.merge(_series_local(date(2027, 1, 1), range(0, 24)).latest(96))  # Friday (holidays are not modelled)
+    sched = TariffSchedule((
+        (None, Tariff(0.2838, 0.1719)),
+        (_midnight(date(2027, 1, 1)), Tariff(0.2816, 0.1659)),
+    ))
+    cost = hourly_statistics(s, tariff=sched)
+    assert abs(cost[-1]["sum"] - (16 * 0.2838 + 8 * 0.1719 + 16 * 0.2816 + 8 * 0.1659)) < 1e-6
+    # the 2026 day is not repriced by the 2027 period
+    first_day = [r for r in cost if r["start"].timestamp() < _midnight(date(2027, 1, 1))]
+    assert abs(first_day[-1]["sum"] - (16 * 0.2838 + 8 * 0.1719)) < 1e-6
+    high = hourly_statistics(s, tariff=sched, high=True)
+    assert abs(high[-1]["sum"] - 32) < 1e-9
+
+
+def test_schedule_monthly_fee_per_period():
+    s = Series.empty()
+    first = _midnight(date(2026, 12, 1))
+    s.merge([(first + 900 * (i + 1), 0.0, "W") for i in range((744 + 744) * 4)])  # December and January
+    s.merge([(_midnight(date(2027, 2, 1)) + 900 * (i + 1), 0.0, "W") for i in range(4)])
+    sched = schedule_from_options({"periods": [
+        {"valid_from": None, "price": 0.3, "monthly_fee": 7.46},
+        {"valid_from": "2027-01-01", "price": 0.3, "monthly_fee": 8.22},
+    ]})
+    rows = hourly_statistics(s, tariff=sched)
+    jan_end = [r for r in rows if r["start"].timestamp() < _midnight(date(2027, 2, 1))]
+    assert abs(jan_end[-1]["sum"] - (7.46 + 8.22)) < 1e-6
+
+
+def test_schedule_from_options_layouts():
+    single = schedule_from_options({"price": 0.25, "time_of_use": True, "price_low": 0.15})
+    assert single.periods == ((None, Tariff(0.25, 0.15)),) and single.time_of_use
+    sched = schedule_from_options({"periods": [
+        {"valid_from": "2027-01-01", "price": 0.28},
+        {"valid_from": None, "price": 0.30},
+    ]})
+    assert [p[0] for p in sched.periods] == [None, _midnight(date(2027, 1, 1))], "sorted, open start first"
+    assert sched.at(_midnight(date(2026, 12, 31))).price == 0.30
+    assert sched.at(_midnight(date(2027, 1, 1))).price == 0.28
+    assert not sched.time_of_use
+    # with only dated periods, earlier hours use the first one
+    dated = schedule_from_options({"periods": [{"valid_from": "2026-11-05", "price": 0.2}]})
+    assert dated.at(0).price == 0.2

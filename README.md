@@ -32,7 +32,8 @@ published quarters, not "right now".
 
 The consumption line also gets a cumulative **cost statistic** `ewz_energy:consumption_cost` (CHF).
 In the Energy dashboard, pick it as the consumption's "entity tracking the total costs". Set the price
-in the options (CHF/kWh incl. VAT; default 0.3093, the ElCom 2026 estimate for Zurich).
+in the options under *Change a price period* (CHF/kWh incl. VAT; default 0.3093, the ElCom 2026
+estimate for Zurich).
 
 ewz charges a **high tariff** Monday to Saturday 06:00-22:00 and a **low tariff** at all other hours.
 The portal's load profile (OBIS 1.29.0) has no tariff split, so the integration can price each hour by
@@ -55,8 +56,13 @@ for comparing with the bill. They are removed again when the tariff is turned of
 *Monthly fee* (optional, CHF incl. VAT, e.g. the metering fee) is added to the cost statistic, spread
 evenly over the hours of each local month, so a whole month adds exactly one fee.
 
-Changing a price or switching the tariff re-prices **all** stored data, including earlier years, at
-today's prices.
+### Prices that change over time
+
+Prices change, usually on 1 January. In the options choose **Add a price period** and enter the date
+the new prices apply from, together with the prices (prefilled with the newest period). Each hour is
+priced by the period valid at its start, so earlier hours keep their old prices; next year's period can
+be added in advance. **Change a price period** corrects one period, **Remove a price period** deletes
+one. Entries saved before price periods keep their price as the first period.
 
 ## Install
 
