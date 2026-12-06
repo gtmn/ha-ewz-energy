@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from collections.abc import Mapping
+from datetime import date, datetime, timedelta
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.recorder.models import StatisticMeanType
 from homeassistant.components.recorder import get_instance
@@ -23,6 +24,7 @@ from .const import (
     BACKFILL_CHUNK_DAYS,
     CONF_PRICE,
     CONF_REFRESH_HOUR,
+    CONF_START_DATE,
     DEFAULT_PRICE,
     DEFAULT_REFRESH_HOUR,
     DOMAIN,
@@ -32,7 +34,7 @@ from .const import (
     STATS_LAYOUT,
     STORAGE_VERSION,
 )
-from .series import Series, day_bounds, hourly_statistics
+from .series import Series, day_bounds, hourly_statistics, local_midnight_epoch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,6 +49,12 @@ class LineState:
     line: MeasuringLine
     statistic_id: str
     series: Series
+
+
+def start_date_from_options(options: Mapping[str, Any]) -> date | None:
+    """Return the configured first day to keep, or None."""
+    value = options.get(CONF_START_DATE)
+    return date.fromisoformat(value) if value else None
 
 
 def _slug(line: MeasuringLine, taken: set[str]) -> str:
@@ -68,6 +76,9 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         # day at ``refresh_hour`` (default 01:00 local time).
         super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=None)
         self.price = float(entry.options.get(CONF_PRICE, DEFAULT_PRICE))
+        self.start_date = start_date_from_options(entry.options)
+        # Interval ENDS before this are dropped (the first kept interval starts at local midnight).
+        self.min_end = None if self.start_date is None else local_midnight_epoch(self.start_date) + QUARTER
         self.refresh_hour = int(entry.options.get(CONF_REFRESH_HOUR, DEFAULT_REFRESH_HOUR))
         entry.async_on_unload(
             async_track_time_change(hass, self._scheduled_refresh, hour=self.refresh_hour, minute=0, second=0)
@@ -76,6 +87,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         self._store: Store[dict] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self._lines: dict[str, LineState] = {}
         self._loaded = False
+        self._gap_checked: str | None = None  # start date whose older days were already fetched once
         self._rebuild_stats = True  # also reprices the cost statistic after a price change
 
     async def _scheduled_refresh(self, _now: datetime) -> None:
@@ -86,6 +98,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         if self._loaded:
             return
         saved = await self._store.async_load() or {}
+        self._gap_checked = saved.get("gap_checked")
         lines = await self._discover_lines(saved)
         taken: set[str] = set()
         for line in lines:
@@ -102,7 +115,37 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
             if any(s not in current for s in stale):
                 get_instance(self.hass).async_clear_statistics([s for s in stale if s not in current])
             self._rebuild_stats = True
+        if self.min_end is not None:
+            for state in self._lines.values():
+                state.series.prune_before(self.min_end)
+        # Statistics published with another first day to keep are cleared; everything is then
+        # rebuilt from the stored series.
+        if saved and (saved.get("published") or {"start": None}).get("start") != self._start_key():
+            get_instance(self.hass).async_clear_statistics(self._statistic_ids())
         self._loaded = True
+
+    def _start_key(self) -> str | None:
+        return None if self.start_date is None else self.start_date.isoformat()
+
+    def _statistic_ids(self) -> list[str]:
+        """Return all statistic ids this entry publishes."""
+        ids: list[str] = []
+        for state in self._lines.values():
+            ids.append(state.statistic_id)
+            if state.line.kind == "consumption":
+                ids.append(f"{state.statistic_id}_cost")
+        return ids
+
+    def _keep(self, items):
+        """Filter (end, value, state) items by the configured start date."""
+        if self.min_end is None:
+            return items
+        return [i for i in items if i[0] >= self.min_end]
+
+    def _not_before_start(self, start: datetime) -> datetime:
+        if self.start_date is None:
+            return start
+        return max(start, dt_util.utc_from_timestamp(local_midnight_epoch(self.start_date)))
 
     async def _discover_lines(self, saved: dict) -> list[MeasuringLine]:
         try:
@@ -116,7 +159,14 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         return lines
 
     async def _async_save(self) -> None:
-        await self._store.async_save({"stats_layout": STATS_LAYOUT, "series": {k: v.series.to_json() for k, v in self._lines.items()}})
+        await self._store.async_save(
+            {
+                "stats_layout": STATS_LAYOUT,
+                "published": {"start": self._start_key()},
+                "gap_checked": self._gap_checked,
+                "series": {k: v.series.to_json() for k, v in self._lines.items()},
+            }
+        )
 
     # ---- fetching ----------------------------------------------------
     async def _fetch_range(self, state: LineState, start: datetime, end: datetime) -> int | None:
@@ -126,7 +176,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         while cursor < end:
             chunk_end = min(cursor + timedelta(days=BACKFILL_CHUNK_DAYS), end)
             intervals = await self.client.get_intervals(state.line, cursor, chunk_end)
-            changed = state.series.merge((i.end, i.value, i.state) for i in intervals)
+            changed = state.series.merge(self._keep([(i.end, i.value, i.state) for i in intervals]))
             if changed is not None and (earliest is None or changed < earliest):
                 earliest = changed
             cursor = chunk_end
@@ -141,19 +191,46 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
             self._rebuild_stats = False
         for state in self._lines.values():
             last = state.series.last_end
-            if last is None:
+            if last is None and self.start_date is not None:
+                # first run with a start date: fetch everything from that day on
+                start = dt_util.utc_from_timestamp(local_midnight_epoch(self.start_date))
+                _, end = day_bounds(now, 0)
+            elif last is None:
                 start, end = day_bounds(now, INITIAL_DAYS)
             else:
                 start = dt_util.utc_from_timestamp(last) - REFRESH_OVERLAP
                 _, end = day_bounds(now, 0)
+            start = self._not_before_start(start)
+            # The start date was moved earlier than the stored data: fetch the missing older days too.
+            first = state.series.first_end
+            if (
+                first is not None
+                and self.min_end is not None
+                and first > self.min_end
+                and self._gap_checked != self._start_key()
+            ):
+                gap_start = dt_util.utc_from_timestamp(local_midnight_epoch(self.start_date))
+                _LOGGER.info("%s: fetching older values from %s (start date moved earlier)", state.line.name, self.start_date)
+                try:
+                    gap_earliest = await self._fetch_range(state, gap_start, dt_util.utc_from_timestamp(first))
+                except EwzAuthError as err:
+                    raise ConfigEntryAuthFailed(str(err)) from err
+                except (EwzConnectionError, EwzApiError) as err:
+                    raise UpdateFailed(f"{state.line.name}: {err}") from err
+                if gap_earliest is not None:
+                    self._rebuild_stats = True
             try:
                 earliest = await self._fetch_range(state, start, end)
             except EwzAuthError as err:
                 raise ConfigEntryAuthFailed(str(err)) from err
             except (EwzConnectionError, EwzApiError) as err:
                 raise UpdateFailed(f"{state.line.name}: {err}") from err
-            if earliest is not None:
+            if self._rebuild_stats:
+                self._push_statistics(state, None)
+            elif earliest is not None:
                 self._push_statistics(state, earliest)
+        self._rebuild_stats = False
+        self._gap_checked = self._start_key()
         await self._async_save()
         return self._lines
 
@@ -189,7 +266,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         await self._async_load()
         state = self._lines[line_id]
         before = dict(state.series.data)
-        earliest = state.series.merge(rows)
+        earliest = state.series.merge(self._keep(list(rows)))
         if earliest is not None:
             self._push_statistics(state, None)  # full rebuild: imported data may predate stored data
             await self._async_save()
@@ -200,6 +277,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         """Fetch the last ``days`` days from the portal and rebuild statistics."""
         await self._async_load()
         start, end = day_bounds(dt_util.utcnow(), days)
+        start = self._not_before_start(start)
         result: dict[str, int] = {}
         for lid, state in self._lines.items():
             before = len(state.series.data)

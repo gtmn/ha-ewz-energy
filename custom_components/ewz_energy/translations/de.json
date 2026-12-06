@@ -34,11 +34,13 @@
         "title": "ewz Energy Optionen",
         "data": {
           "price": "Preis (CHF/kWh inkl. MwSt.)",
-          "refresh_hour": "Tägliche Aktualisierung um (Stunde 0-23)"
+          "refresh_hour": "Tägliche Aktualisierung um (Stunde 0-23)",
+          "start_date": "Erster Tag"
         },
         "data_description": {
           "price": "Für die Kostenstatistik ewz_energy:consumption_cost im Energie-Dashboard.",
-          "refresh_hour": "Das Portal veröffentlicht den Vortag nach Mitternacht, daher wird einmal täglich abgefragt (Standard 01:00)."
+          "refresh_hour": "Das Portal veröffentlicht den Vortag nach Mitternacht, daher wird einmal täglich abgefragt (Standard 01:00).",
+          "start_date": "Optional. Nichts davor wird abgefragt, gespeichert oder veröffentlicht, z. B. um nach anders importierten Statistiken weiterzufahren, ohne einen Tag doppelt zu zählen. Ein früherer Tag holt die fehlenden Tage nach."
         }
       }
     }

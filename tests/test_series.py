@@ -1,7 +1,8 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from custom_components.ewz_energy.api import format_portal_time, parse_mp_tree
-from custom_components.ewz_energy.series import Series, hourly_statistics, parse_portal_csv
+from custom_components.ewz_energy.coordinator import start_date_from_options
+from custom_components.ewz_energy.series import PORTAL_TZ, Series, hourly_statistics, parse_portal_csv
 
 CSV = (
     "\ufeff;\"AZ_ZH_Test_8_CH1 / Wirk Abgabe\";;;\n"
@@ -92,3 +93,42 @@ def test_kind_from_name_when_obis_missing():
     assert MeasuringLine("m", "1", "x", "OBIS 1-1:2.29.0*255 (kWh)").kind == "return"
     assert MeasuringLine("m", "1", "Wirk Bezug", None).kind == "consumption"
     assert MeasuringLine("m", "1", "Blindenergie", None).kind == "unknown"
+
+
+# ---- history and import -------------------------------------------------------------------
+
+
+def _midnight(d: date) -> int:
+    return int(datetime(d.year, d.month, d.day, tzinfo=PORTAL_TZ).timestamp())
+
+
+def _day(d: date, kwh: float = 0.25) -> list[tuple[int, float, str]]:
+    """The 96 quarters of local day ``d``."""
+    return [(_midnight(d) + 900 * (q + 1), kwh, "W") for q in range(96)]
+
+
+def test_start_date_from_options():
+    assert start_date_from_options({}) is None
+    assert start_date_from_options({"start_date": "2026-11-04"}) == date(2026, 11, 4)
+
+
+def test_prune_before():
+    s = Series.empty()
+    s.merge(_day(date(2026, 11, 3)) + _day(date(2026, 11, 4)))
+    assert s.prune_before(_midnight(date(2026, 11, 4)) + 900)
+    assert min(s.data) == _midnight(date(2026, 11, 4)) + 900 and len(s.data) == 96
+    assert not s.prune_before(_midnight(date(2026, 11, 4)) + 900)
+
+
+def test_meter_export_format_is_read_too():
+    text = (
+        "\ufeffDate Time|Energy Value|Energy Unit|Power Value|Power Unit\n"
+        "25.10.2026 02:45|0.5|kWh|2.0|kW\n"
+        "25.10.2026 03:00|0.6|kWh|2.4|kW\n"   # last summer-time quarter
+        "25.10.2026 02:15|0.7|kWh|2.8|kW\n"   # winter time begins
+        "25.10.2026 02:30|0.8|kWh|3.2|kW\n"
+    )
+    name, rows = parse_portal_csv(text)
+    assert name is None and [r[1] for r in rows] == [0.5, 0.6, 0.7, 0.8]
+    ends = [r[0] for r in rows]
+    assert all(b - a == 900 for a, b in zip(ends, ends[1:])) and all(r[2] == "W" for r in rows)

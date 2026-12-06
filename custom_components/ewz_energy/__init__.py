@@ -28,11 +28,12 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 IMPORT_SCHEMA = vol.Schema(
     {
-        vol.Required("path"): cv.string,
+        vol.Exclusive("path", "source"): cv.string,
+        vol.Exclusive("content", "source"): cv.string,
         vol.Optional("line"): cv.string,
     }
 )
-BACKFILL_SCHEMA = vol.Schema({vol.Optional("days", default=30): vol.All(vol.Coerce(int), vol.Range(min=1, max=800))})
+BACKFILL_SCHEMA = vol.Schema({vol.Optional("days", default=30): vol.All(vol.Coerce(int), vol.Range(min=1, max=4000))})
 
 
 def _coordinator(hass: HomeAssistant) -> EwzCoordinator:
@@ -47,12 +48,17 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def import_csv(call: ServiceCall) -> dict:
         coordinator = _coordinator(hass)
-        path = call.data["path"]
-        if not hass.config.is_allowed_path(path):
-            raise ServiceValidationError(
-                f"{path} is not in an allowed folder; put the file under the Home Assistant config folder"
-            )
-        text = await hass.async_add_executor_job(lambda: Path(path).read_text(encoding="utf-8-sig"))
+        if "content" in call.data:
+            text = call.data["content"]
+        elif "path" in call.data:
+            path = call.data["path"]
+            if not hass.config.is_allowed_path(path):
+                raise ServiceValidationError(
+                    f"{path} is not in an allowed folder; put the file under the Home Assistant config folder"
+                )
+            text = await hass.async_add_executor_job(lambda: Path(path).read_text(encoding="utf-8-sig"))
+        else:
+            raise ServiceValidationError("give either 'path' or 'content'")
         name, rows = parse_portal_csv(text)
         if not coordinator.lines:
             await coordinator.async_refresh()

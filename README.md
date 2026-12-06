@@ -59,6 +59,18 @@ data:
   days: 60
 ```
 
+## Continuing after an earlier import
+
+If the Energy dashboard already has your ewz data from somewhere else (for example statistics imported from
+portal exports), set **First day to keep** in the options to the day after that data ends. The integration
+then fetches from that day on and never stores or publishes anything before it, so no day is counted twice.
+Moving the date later removes the older values and their statistics; moving it earlier fetches the missing
+older days once.
+
+`ewz_energy.import_csv` reads the portal's table export and also the meter export
+(`Date Time|Energy Value|Energy Unit|…`), from a file (`path`) or as pasted text (`content`).
+`ewz_energy.backfill` fetches up to 4,000 days back.
+
 ## Privacy
 
 Your e-mail and password are stored in the config entry only. The meter number is never used for

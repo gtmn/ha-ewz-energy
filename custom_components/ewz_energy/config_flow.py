@@ -13,12 +13,14 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.selector import DateSelector
 
 from .api import EwzApiError, EwzAuthError, EwzClient, EwzConnectionError
 from .const import (
     BASE_URL,
     CONF_PRICE,
     CONF_REFRESH_HOUR,
+    CONF_START_DATE,
     DEFAULT_PRICE,
     DEFAULT_REFRESH_HOUR,
     DOMAIN,
@@ -97,8 +99,14 @@ class EwzConfigFlow(ConfigFlow, domain=DOMAIN):
         return EwzOptionsFlow()
 
 
+def _optional(key: str, current: Mapping[str, Any]) -> vol.Optional:
+    """An optional field that shows the current value but can be cleared."""
+    value = current.get(key)
+    return vol.Optional(key, description={"suggested_value": value} if value is not None else None)
+
+
 class EwzOptionsFlow(OptionsFlow):
-    """Options: at which hour (local time) to ask the portal once a day."""
+    """Options: at which hour (local time) to ask the portal once a day, the price, the first day to keep."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
@@ -114,6 +122,7 @@ class EwzOptionsFlow(OptionsFlow):
                     vol.Required(CONF_PRICE, default=self.config_entry.options.get(CONF_PRICE, DEFAULT_PRICE)): vol.All(
                         vol.Coerce(float), vol.Range(min=0, max=5)
                     ),
+                    _optional(CONF_START_DATE, self.config_entry.options): DateSelector(),
                 }
             ),
         )

@@ -27,8 +27,8 @@
     "step": {
       "init": {
         "title": "ewz Energy options",
-        "data": { "price": "Price (CHF/kWh incl. VAT)", "refresh_hour": "Daily refresh hour (0-23, local time)" },
-        "data_description": { "price": "Used for the cost statistic ewz_energy:consumption_cost shown in the Energy dashboard.", "refresh_hour": "The portal publishes the previous day after midnight, so the integration asks once a day (default 01:00)." }
+        "data": { "price": "Price (CHF/kWh incl. VAT)", "refresh_hour": "Daily refresh hour (0-23, local time)", "start_date": "First day to keep" },
+        "data_description": { "price": "Used for the cost statistic ewz_energy:consumption_cost shown in the Energy dashboard.", "refresh_hour": "The portal publishes the previous day after midnight, so the integration asks once a day (default 01:00).", "start_date": "Optional. Nothing earlier is fetched, stored or published, e.g. to continue after statistics imported some other way without counting a day twice. Moving it earlier fetches the missing days." }
       }
     }
   },

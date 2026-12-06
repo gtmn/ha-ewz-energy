@@ -13,6 +13,10 @@ CONF_PRICE = "price"
 DEFAULT_PRICE = 0.3093  # CHF/kWh incl. VAT; ElCom 2026 H1 standard for Zuerich, an estimate
 DEFAULT_REFRESH_HOUR = 1  # local time: the portal has the previous day by then
 
+# Optional first day to keep (local date, YYYY-MM-DD). Earlier values are never fetched or
+# published, e.g. to continue after statistics imported some other way without counting twice.
+CONF_START_DATE = "start_date"
+
 # The portal publishes the previous day with a delay, so every refresh re-reads
 # the last few days and overwrites them (late or corrected values replace old ones).
 REFRESH_OVERLAP = timedelta(days=3)
