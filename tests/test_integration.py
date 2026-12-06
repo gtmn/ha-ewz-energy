@@ -396,3 +396,30 @@ async def test_energy_credit_statistics_and_options_error(recorder_mock: Recorde
     await _set_options(hass, entry, {"price": 0.3, "credit_kwh_year": 0})
     stats = await _stats(hass, ids)
     assert not any(f"ewz_energy:consumption_{s}" in stats for s in ("credit", "credited", "net"))
+
+
+async def test_pre_release_options_are_migrated(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
+    """Local only: an entry saved by the pre-release build (night price, window, day/night credit values)."""
+    window = {"day_weekdays": ["mon", "tue", "wed", "thu", "fri", "sat"], "day_start": 6, "day_end": 22}
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"email": portal.email, "password": portal.password}, unique_id="a@b.ch",
+        options={"refresh_hour": 1, "start_date": "2024-01-01", "periods": [
+            {"valid_from": None, "price": 0.3, "price_night": 0.2, **window, "monthly_fee": 0.0},
+            {"valid_from": "2026-01-01", "price": 0.28, "price_night": 0.17, **window, "monthly_fee": 7.46,
+             "credit_kwh_year": 800, "credit_price_day": 0.1005, "credit_price_night": 0.053},
+        ]},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.options["periods"][1] == {
+        "valid_from": "2026-01-01", "price": 0.28, "time_of_use": True, "price_low": 0.17, "monthly_fee": 7.46,
+        "credit_kwh_year": 800, "credit_price_high": 0.1005, "credit_price_low": 0.053,
+    }
+    assert entry.options["start_date"] == "2024-01-01" and entry.options["refresh_hour"] == 1
+    ids = ["ewz_energy:consumption", "ewz_energy:consumption_day", "ewz_energy:consumption_night",
+           "ewz_energy:consumption_credit", "ewz_energy:consumption_net"]
+    stats = await _stats(hass, ids)
+    assert all(i in stats for i in ids)
+    assert abs(stats["ewz_energy:consumption_day"][-1]["sum"] + stats["ewz_energy:consumption_night"][-1]["sum"]
+               - stats["ewz_energy:consumption"][-1]["sum"]) < 1e-6

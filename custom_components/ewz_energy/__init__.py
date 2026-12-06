@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 from pathlib import Path
+from typing import Any
 
 import aiohttp
 
@@ -93,8 +95,40 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+# Option keys of a pre-release build (local only, not for upstream): a night price with a configurable
+# window, and credit values named day/night. They become the high/low tariff of this version.
+_LEGACY_WINDOW = ("day_weekdays", "day_start", "day_end")
+_LEGACY_RENAMES = {"credit_price_day": "credit_price_high", "credit_price_night": "credit_price_low"}
+
+
+def _migrate_legacy_tariff(tariff: Mapping[str, Any]) -> dict[str, Any]:
+    out = {k: v for k, v in tariff.items() if k not in _LEGACY_WINDOW and k != "price_night"}
+    if tariff.get("price_night") is not None:
+        out["time_of_use"] = True
+        out["price_low"] = tariff["price_night"]
+    for old, new in _LEGACY_RENAMES.items():
+        if old in out:
+            out[new] = out.pop(old)
+    return out
+
+
+def migrate_legacy_options(options: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Return the options in this version's layout, or None when nothing needs changing."""
+    legacy = ("price_night", *_LEGACY_WINDOW, *_LEGACY_RENAMES)
+    periods = options.get("periods") or []
+    if not any(k in options for k in legacy) and not any(k in p for p in periods for k in legacy):
+        return None
+    new = _migrate_legacy_tariff(options)
+    if periods:
+        new["periods"] = [_migrate_legacy_tariff(p) for p in periods]
+    return new
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up from a config entry."""
+    if (migrated := migrate_legacy_options(entry.options)) is not None:
+        _LOGGER.info("ewz Energy: options moved to the high/low tariff layout")
+        hass.config_entries.async_update_entry(entry, options=migrated)
     session = async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar(unsafe=True))
     source = entry.data.get(CONF_SOURCE, DEFAULT_SOURCE)
     client = make_client(
