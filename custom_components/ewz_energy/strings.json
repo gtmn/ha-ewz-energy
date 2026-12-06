@@ -37,8 +37,8 @@
       "add_period": {
         "title": "Add a price period",
         "description": "Prices that apply from a date on, e.g. the new year's tariff. Earlier hours keep the prices of their own period. Prefilled with the newest period.",
-        "data": { "valid_from": "Valid from", "price": "Price (CHF/kWh incl. VAT); the high tariff with high/low tariff on", "time_of_use": "High/low tariff", "price_low": "Low-tariff price (CHF/kWh incl. VAT)", "monthly_fee": "Monthly fee (CHF incl. VAT)" },
-        "data_description": { "valid_from": "Local date from which these prices apply (the day itself included).", "price": "Used for the cost statistic ewz_energy:consumption_cost shown in the Energy dashboard.", "time_of_use": "Price each hour by the ewz tariff time: the price above for the high tariff (Monday to Saturday 06:00-22:00), the low-tariff price for all other hours. Also adds the kWh statistics ewz_energy:consumption_day (high tariff) and ewz_energy:consumption_night (low tariff).", "price_low": "Only used with the high/low tariff. As on your ewz tariff (energy, grid and levies; without the fixed monthly metering fee).", "monthly_fee": "Optional fixed fee per month, e.g. the metering fee: added to the cost statistic, spread evenly over the hours of each month. 0 leaves it out." }
+        "data": { "valid_from": "Valid from", "price": "Price (CHF/kWh incl. VAT); the high tariff with high/low tariff on", "time_of_use": "High/low tariff", "price_low": "Low-tariff price (CHF/kWh incl. VAT)", "monthly_fee": "Monthly fee (CHF incl. VAT)", "credit_kwh_year": "Energy credit (kWh per year)", "credit_price_high": "Credit value, high tariff (CHF/kWh incl. VAT)", "credit_price_low": "Credit value, low tariff (CHF/kWh incl. VAT)" },
+        "data_description": { "valid_from": "Local date from which these prices apply (the day itself included).", "price": "Used for the cost statistic ewz_energy:consumption_cost shown in the Energy dashboard.", "time_of_use": "Price each hour by the ewz tariff time: the price above for the high tariff (Monday to Saturday 06:00-22:00), the low-tariff price for all other hours. Also adds the kWh statistics ewz_energy:consumption_day (high tariff) and ewz_energy:consumption_night (low tariff).", "price_low": "Only used with the high/low tariff. As on your ewz tariff (energy, grid and levies; without the fixed monthly metering fee).", "monthly_fee": "Optional fixed fee per month, e.g. the metering fee: added to the cost statistic, spread evenly over the hours of each month. 0 leaves it out.", "credit_kwh_year": "Optional, e.g. ewz.solarzüri. Credited per calendar quarter in proportion to the days with data, against high-tariff kWh first, then low-tariff kWh. 0 means none.", "credit_price_high": "Only with an energy credit: what a credited high-tariff kWh is worth on the bill (the energy price, without grid and levies).", "credit_price_low": "Only with an energy credit: what a credited low-tariff kWh is worth on the bill." }
       },
       "edit_period": {
         "title": "Change a price period",
@@ -47,14 +47,17 @@
       "edit_period_values": {
         "title": "Change prices",
         "description": "Period {period}. Saving recalculates the cost of the hours in this period.",
-        "data": { "price": "Price (CHF/kWh incl. VAT); the high tariff with high/low tariff on", "time_of_use": "High/low tariff", "price_low": "Low-tariff price (CHF/kWh incl. VAT)", "monthly_fee": "Monthly fee (CHF incl. VAT)" },
-        "data_description": { "price": "Used for the cost statistic ewz_energy:consumption_cost shown in the Energy dashboard.", "time_of_use": "Price each hour by the ewz tariff time: the price above for the high tariff (Monday to Saturday 06:00-22:00), the low-tariff price for all other hours. Also adds the kWh statistics ewz_energy:consumption_day (high tariff) and ewz_energy:consumption_night (low tariff).", "price_low": "Only used with the high/low tariff. As on your ewz tariff (energy, grid and levies; without the fixed monthly metering fee).", "monthly_fee": "Optional fixed fee per month, e.g. the metering fee: added to the cost statistic, spread evenly over the hours of each month. 0 leaves it out." }
+        "data": { "price": "Price (CHF/kWh incl. VAT); the high tariff with high/low tariff on", "time_of_use": "High/low tariff", "price_low": "Low-tariff price (CHF/kWh incl. VAT)", "monthly_fee": "Monthly fee (CHF incl. VAT)", "credit_kwh_year": "Energy credit (kWh per year)", "credit_price_high": "Credit value, high tariff (CHF/kWh incl. VAT)", "credit_price_low": "Credit value, low tariff (CHF/kWh incl. VAT)" },
+        "data_description": { "price": "Used for the cost statistic ewz_energy:consumption_cost shown in the Energy dashboard.", "time_of_use": "Price each hour by the ewz tariff time: the price above for the high tariff (Monday to Saturday 06:00-22:00), the low-tariff price for all other hours. Also adds the kWh statistics ewz_energy:consumption_day (high tariff) and ewz_energy:consumption_night (low tariff).", "price_low": "Only used with the high/low tariff. As on your ewz tariff (energy, grid and levies; without the fixed monthly metering fee).", "monthly_fee": "Optional fixed fee per month, e.g. the metering fee: added to the cost statistic, spread evenly over the hours of each month. 0 leaves it out.", "credit_kwh_year": "Optional, e.g. ewz.solarzüri. Credited per calendar quarter in proportion to the days with data, against high-tariff kWh first, then low-tariff kWh. 0 means none.", "credit_price_high": "Only with an energy credit: what a credited high-tariff kWh is worth on the bill (the energy price, without grid and levies).", "credit_price_low": "Only with an energy credit: what a credited low-tariff kWh is worth on the bill." }
       },
       "remove_period": {
         "title": "Remove a price period",
         "description": "Its hours then use the period before it (or the first one).",
         "data": { "period": "Period" }
       }
+    },
+    "error": {
+      "credit_price_missing": "An energy credit needs its value for the high tariff."
     }
   },
   "entity": {

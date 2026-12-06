@@ -32,7 +32,16 @@ DEFAULT_MONTHLY_FEE = 0.0
 # applies from (YYYY-MM-DD; None for the first, open-start period).
 CONF_PERIODS = "periods"
 CONF_VALID_FROM = "valid_from"
-TARIFF_KEYS = (CONF_PRICE, CONF_TIME_OF_USE, CONF_PRICE_LOW, CONF_MONTHLY_FEE)
+# Optional energy credit per price period, e.g. ewz.solarzüri: kWh per year, granted per calendar
+# quarter pro rata to the days with data, used against high-tariff kWh first, then low-tariff kWh,
+# at the energy price only (CHF/kWh incl. VAT; grid fees and levies stay due).
+CONF_CREDIT_KWH_YEAR = "credit_kwh_year"
+CONF_CREDIT_PRICE_HIGH = "credit_price_high"
+CONF_CREDIT_PRICE_LOW = "credit_price_low"
+TARIFF_KEYS = (
+    CONF_PRICE, CONF_TIME_OF_USE, CONF_PRICE_LOW, CONF_MONTHLY_FEE,
+    CONF_CREDIT_KWH_YEAR, CONF_CREDIT_PRICE_HIGH, CONF_CREDIT_PRICE_LOW,
+)
 
 # The portal publishes the previous day with a delay, so every refresh re-reads
 # the last few days and overwrites them (late or corrected values replace old ones).

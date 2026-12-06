@@ -22,6 +22,9 @@ from homeassistant.util import dt as dt_util
 from .api import EwzApiError, EwzAuthError, EwzClient, EwzConnectionError, MeasuringLine
 from .const import (
     BACKFILL_CHUNK_DAYS,
+    CONF_CREDIT_KWH_YEAR,
+    CONF_CREDIT_PRICE_HIGH,
+    CONF_CREDIT_PRICE_LOW,
     CONF_MONTHLY_FEE,
     CONF_PERIODS,
     CONF_PRICE,
@@ -40,7 +43,18 @@ from .const import (
     STATS_LAYOUT,
     STORAGE_VERSION,
 )
-from .series import Series, Tariff, TariffSchedule, day_bounds, hourly_statistics, local_midnight_epoch
+from .series import (
+    Series,
+    Tariff,
+    TariffSchedule,
+    credit_quarter_from_end,
+    day_bounds,
+    hourly_credit_statistics,
+    hourly_credited_energy_statistics,
+    hourly_net_statistics,
+    hourly_statistics,
+    local_midnight_epoch,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,12 +73,17 @@ class LineState:
 
 def tariff_from_options(options: Mapping[str, Any]) -> Tariff:
     """``price`` for every hour, or as the high tariff next to ``price_low`` when time of use is on;
-    plus the optional monthly fee."""
+    plus the optional monthly fee and energy credit."""
     price = float(options.get(CONF_PRICE, DEFAULT_PRICE))
-    fee = float(options.get(CONF_MONTHLY_FEE) or DEFAULT_MONTHLY_FEE)
-    if options.get(CONF_TIME_OF_USE):
-        return Tariff(price, float(options.get(CONF_PRICE_LOW, DEFAULT_PRICE_LOW)), fee)
-    return Tariff(price, monthly_fee=fee)
+    low = float(options.get(CONF_PRICE_LOW, DEFAULT_PRICE_LOW)) if options.get(CONF_TIME_OF_USE) else None
+    return Tariff(
+        price,
+        low,
+        float(options.get(CONF_MONTHLY_FEE) or DEFAULT_MONTHLY_FEE),
+        credit_kwh_year=float(options.get(CONF_CREDIT_KWH_YEAR) or 0.0),
+        credit_price_high=float(options.get(CONF_CREDIT_PRICE_HIGH) or 0.0),
+        credit_price_low=float(options.get(CONF_CREDIT_PRICE_LOW) or 0.0),
+    )
 
 
 def schedule_from_options(options: Mapping[str, Any]) -> TariffSchedule:
@@ -157,6 +176,8 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
                 ids.append(f"{state.statistic_id}_cost")
                 if self.tariff.time_of_use:
                     ids += [f"{state.statistic_id}_day", f"{state.statistic_id}_night"]
+                if self.tariff.has_credit:
+                    ids += [f"{state.statistic_id}_{s}" for s in ("credit", "credited", "net")]
         return ids
 
     def _default_previous_ids(self) -> list[str]:
@@ -243,15 +264,40 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         }
         async_add_external_statistics(self.hass, metadata, rows)  # type: ignore[arg-type]
         if state.line.kind == "consumption":
+            # The running quarter's energy credit grows with each new day, so what depends on it is
+            # rewritten from the quarter's start (each hour stays right, not just the total).
+            credit_from = from_end
+            if self.tariff.has_credit and from_end is not None:
+                credit_from = credit_quarter_from_end(from_end)
             # The Energy dashboard cannot price an external statistic with a fixed price, so
             # publish the cost as its own cumulative statistic (select it as "cost" there).
-            cost_rows = hourly_statistics(state.series, from_end, self.tariff)
+            cost_rows = hourly_statistics(state.series, credit_from, self.tariff)
             async_add_external_statistics(
                 self.hass,
                 {**metadata, "name": f"ewz {state.line.name} cost", "statistic_id": f"{state.statistic_id}_cost",
                  "unit_class": None, "unit_of_measurement": "CHF"},
                 cost_rows,  # type: ignore[arg-type]
             )
+            if self.tariff.has_credit:
+                # what the energy credit (e.g. ewz.solarzüri) saved, already deducted from the cost
+                async_add_external_statistics(
+                    self.hass,
+                    {**metadata, "name": f"ewz {state.line.name} credit", "statistic_id": f"{state.statistic_id}_credit",
+                     "unit_class": None, "unit_of_measurement": "CHF"},
+                    hourly_credit_statistics(state.series, self.tariff, credit_from),  # type: ignore[arg-type]
+                )
+                # The consumption split in two for the Energy dashboard: the credited kWh (e.g. as a
+                # solar source) and the rest (the grid source).
+                for suffix, label, build in (
+                    ("credited", "credited energy", hourly_credited_energy_statistics),
+                    ("net", "after credit", hourly_net_statistics),
+                ):
+                    async_add_external_statistics(
+                        self.hass,
+                        {**metadata, "name": f"ewz {state.line.name} {label}",
+                         "statistic_id": f"{state.statistic_id}_{suffix}"},
+                        build(state.series, self.tariff, credit_from),  # type: ignore[arg-type]
+                    )
             if self.tariff.time_of_use:
                 # kWh in the high and in the low tariff hours, adding up to the consumption
                 for suffix, label, high in (("day", "high tariff", True), ("night", "low tariff", False)):

@@ -304,3 +304,23 @@ async def test_price_periods_through_the_options_menu(recorder_mock: Recorder, h
     stats = await _stats(hass, ["ewz_energy:consumption_cost"])
     assert abs(stats["ewz_energy:consumption_cost"][-1]["sum"] - kwh * 0.2) < 1e-4
     assert entry.options["refresh_hour"] == 1, "general options survive"
+
+
+async def test_energy_credit_statistics_and_options_error(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
+    entry = await _setup(hass, portal)
+    bad = await _options(hass, entry, "edit_period", {"period": "0", "price": 0.3, "credit_kwh_year": 800})
+    assert bad["type"] == "form" and bad["errors"] == {"base": "credit_price_missing"}
+    await _set_options(hass, entry, {"price": 0.3, "credit_kwh_year": 3650, "credit_price_high": 0.1})
+    ids = ["ewz_energy:consumption", "ewz_energy:consumption_cost", "ewz_energy:consumption_credit",
+           "ewz_energy:consumption_credited", "ewz_energy:consumption_net"]
+    stats = await _stats(hass, ids)
+    kwh, cost, credit, credited, net = (stats[i][-1]["sum"] for i in ids)
+    assert credit > 0 and abs(cost - (kwh * 0.3 - credit)) < 1e-6
+    # 10 kWh a day of credit is more than the 9.6 kWh a day used: everything is credited
+    assert abs(credit - kwh * 0.1) < 1e-6
+    assert abs(credited - kwh) < 1e-6 and abs(net) < 1e-6
+
+    # without the credit its three statistics are cleared again
+    await _set_options(hass, entry, {"price": 0.3, "credit_kwh_year": 0})
+    stats = await _stats(hass, ids)
+    assert not any(f"ewz_energy:consumption_{s}" in stats for s in ("credit", "credited", "net"))

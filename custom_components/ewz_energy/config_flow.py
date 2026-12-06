@@ -18,6 +18,9 @@ from homeassistant.helpers.selector import DateSelector, SelectSelector, SelectS
 from .api import EwzApiError, EwzAuthError, EwzClient, EwzConnectionError
 from .const import (
     BASE_URL,
+    CONF_CREDIT_KWH_YEAR,
+    CONF_CREDIT_PRICE_HIGH,
+    CONF_CREDIT_PRICE_LOW,
     CONF_MONTHLY_FEE,
     CONF_PERIODS,
     CONF_PRICE,
@@ -110,6 +113,12 @@ PRICE = vol.All(vol.Coerce(float), vol.Range(min=0, max=5))
 FEE = vol.All(vol.Coerce(float), vol.Range(min=0, max=1000))
 
 
+def _optional(key: str, current: Mapping[str, Any]) -> vol.Optional:
+    """An optional field that shows the current value but can be cleared."""
+    value = current.get(key)
+    return vol.Optional(key, description={"suggested_value": value} if value is not None else None)
+
+
 def _tariff_schema(current: Mapping[str, Any]) -> dict:
     """The fields of one tariff (one price period)."""
     return {
@@ -117,7 +126,16 @@ def _tariff_schema(current: Mapping[str, Any]) -> dict:
         vol.Required(CONF_TIME_OF_USE, default=current.get(CONF_TIME_OF_USE, False)): bool,
         vol.Required(CONF_PRICE_LOW, default=current.get(CONF_PRICE_LOW, DEFAULT_PRICE_LOW)): PRICE,
         vol.Required(CONF_MONTHLY_FEE, default=current.get(CONF_MONTHLY_FEE, DEFAULT_MONTHLY_FEE)): FEE,
+        _optional(CONF_CREDIT_KWH_YEAR, current): vol.All(vol.Coerce(float), vol.Range(min=0, max=100000)),
+        _optional(CONF_CREDIT_PRICE_HIGH, current): PRICE,
+        _optional(CONF_CREDIT_PRICE_LOW, current): PRICE,
     }
+
+
+def _tariff_errors(user_input: Mapping[str, Any]) -> dict[str, str]:
+    if (user_input.get(CONF_CREDIT_KWH_YEAR) or 0) > 0 and user_input.get(CONF_CREDIT_PRICE_HIGH) is None:
+        return {"base": "credit_price_missing"}
+    return {}
 
 
 class EwzOptionsFlow(OptionsFlow):
@@ -182,13 +200,23 @@ class EwzOptionsFlow(OptionsFlow):
 
     async def async_step_add_period(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """A new price period from a date on; earlier hours keep their prices."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            periods = [p for p in self._periods() if p.get(CONF_VALID_FROM) != user_input[CONF_VALID_FROM]]
-            return self._save(periods=[*periods, dict(user_input)])
+            errors = _tariff_errors(user_input)
+            if not errors:
+                periods = [p for p in self._periods() if p.get(CONF_VALID_FROM) != user_input[CONF_VALID_FROM]]
+                return self._save(periods=[*periods, dict(user_input)])
         newest = sorted(self._periods(), key=lambda p: p.get(CONF_VALID_FROM) or "")[-1]
+        current = user_input or {k: v for k, v in newest.items() if k != CONF_VALID_FROM}
         return self.async_show_form(
             step_id="add_period",
-            data_schema=vol.Schema({vol.Required(CONF_VALID_FROM): DateSelector(), **_tariff_schema(newest)}),
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_VALID_FROM, default=(user_input or {}).get(CONF_VALID_FROM, vol.UNDEFINED)): DateSelector(),
+                    **_tariff_schema(current),
+                }
+            ),
+            errors=errors,
         )
 
     async def async_step_edit_period(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -203,13 +231,17 @@ class EwzOptionsFlow(OptionsFlow):
         periods = self._periods()
         assert self._edit_index is not None
         period = periods[self._edit_index]
+        errors: dict[str, str] = {}
         if user_input is not None:
-            periods[self._edit_index] = {CONF_VALID_FROM: period.get(CONF_VALID_FROM), **user_input}
-            return self._save(periods=periods)
+            errors = _tariff_errors(user_input)
+            if not errors:
+                periods[self._edit_index] = {CONF_VALID_FROM: period.get(CONF_VALID_FROM), **user_input}
+                return self._save(periods=periods)
         return self.async_show_form(
             step_id="edit_period_values",
-            data_schema=vol.Schema(_tariff_schema(period)),
+            data_schema=vol.Schema(_tariff_schema(user_input or period)),
             description_placeholders={"period": self._label(period)},
+            errors=errors,
         )
 
     async def async_step_remove_period(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

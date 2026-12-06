@@ -237,3 +237,90 @@ def test_schedule_from_options_layouts():
     # with only dated periods, earlier hours use the first one
     dated = schedule_from_options({"periods": [{"valid_from": "2026-11-05", "price": 0.2}]})
     assert dated.at(0).price == 0.2
+
+
+# ---- energy credit (e.g. ewz.solarzüri) ---------------------------------------------------
+
+from custom_components.ewz_energy.const import QUARTER  # noqa: E402
+from custom_components.ewz_energy.series import (  # noqa: E402
+    credit_quarter_from_end,
+    credited_shares,
+    hourly_credit_statistics,
+    hourly_credited_energy_statistics,
+    hourly_net_statistics,
+)
+
+SOLAR = Tariff(0.30, 0.20, credit_kwh_year=365, credit_price_high=0.10, credit_price_low=0.05)
+
+
+def test_credit_uses_high_tariff_first_then_low():
+    # 365 kWh a year = 1 kWh a day; one Wednesday with 16 high + 8 low kWh: 1 high kWh is free
+    s = _series_local(date(2026, 11, 11), range(0, 24))
+    assert abs(hourly_credit_statistics(s, SOLAR)[-1]["sum"] - 1 * 0.10) < 1e-9
+    assert abs(hourly_statistics(s, tariff=SOLAR)[-1]["sum"] - (16 * 0.30 + 8 * 0.20 - 0.10)) < 1e-9
+    # a Sunday has no high-tariff kWh: the credit goes to low-tariff kWh
+    sunday = _series_local(date(2026, 11, 15), range(0, 24))
+    assert abs(hourly_credit_statistics(sunday, SOLAR)[-1]["sum"] - 1 * 0.05) < 1e-9
+
+
+def test_credit_spills_to_low_tariff_when_high_kwh_run_out():
+    s = _series_local(date(2026, 11, 11), range(10, 11))  # 1 high kWh only
+    s.merge(_series_local(date(2026, 11, 11), range(23, 24)).latest(4))  # 1 low kWh
+    big = Tariff(0.3, 0.2, credit_kwh_year=365 * 1.5, credit_price_high=0.1, credit_price_low=0.05)
+    assert set(credited_shares(s, big).values()) == {1.0, 0.5}, "all high kWh free, half of the low kWh"
+    assert abs(hourly_credit_statistics(s, big)[-1]["sum"] - (1 * 0.1 + 0.5 * 0.05)) < 1e-9
+
+
+def test_credit_with_a_flat_price_uses_the_high_value():
+    s = _series_local(date(2026, 11, 15), range(0, 24))  # Sunday: all low tariff hours, but the price is flat
+    flat = Tariff(0.30, credit_kwh_year=365, credit_price_high=0.10, credit_price_low=0.05)
+    assert abs(hourly_credit_statistics(s, flat)[-1]["sum"] - 1 * 0.10) < 1e-9
+
+
+def test_credit_is_per_quarter_and_never_more_than_used():
+    s = _series_local(date(2026, 12, 31), range(0, 24), kwh=0.0)  # nothing used in Q4
+    s.merge(_series_local(date(2027, 1, 1), range(0, 24)).latest(96))  # Q1: 16 high + 8 low kWh (a Friday)
+    t = Tariff(0.3, 0.2, credit_kwh_year=3650, credit_price_high=0.1, credit_price_low=0.05)
+    # Q4's unused credit does not move to Q1; Q1's day of credit (10 kWh) covers 10 of 16 high kWh
+    assert abs(hourly_credit_statistics(s, t)[-1]["sum"] - 10 * 0.1) < 1e-9
+
+
+def test_credit_only_in_periods_that_have_it():
+    s = _series_local(date(2026, 12, 31), range(0, 24))
+    s.merge(_series_local(date(2027, 1, 1), range(0, 24)).latest(96))
+    sched = TariffSchedule(((None, Tariff(0.3, 0.2)), (_midnight(date(2027, 1, 1)), SOLAR)))
+    assert sched.has_credit
+    assert abs(hourly_credit_statistics(s, sched)[-1]["sum"] - 1 * 0.10) < 1e-9, "only the 2027 day earns credit"
+
+
+def test_credit_starting_mid_quarter_is_not_spread_over_the_part_before():
+    # Q4: 31 Oct without credit, 1 Nov with credit (1 kWh a day); both days have high-tariff use
+    s = _series_local(date(2025, 10, 31), range(0, 24))
+    s.merge(_series_local(date(2025, 11, 1), range(0, 24)).latest(96))
+    sched = TariffSchedule(((None, Tariff(0.3, 0.2)), (_midnight(date(2025, 11, 1)), SOLAR)))
+    assert abs(hourly_credit_statistics(s, sched)[-1]["sum"] - 1 * 0.10) < 1e-9, "the whole day of credit is used"
+
+
+def test_credit_fields_from_options():
+    t = tariff_from_options({"price": 0.28, "credit_kwh_year": 800, "credit_price_high": 0.1005})
+    assert (t.credit_kwh_year, t.credit_price_high, t.credit_price_low) == (800, 0.1005, 0.0)
+    assert not schedule_from_options({"price": 0.28}).has_credit
+
+
+def test_consumption_split_into_credited_and_net_kwh():
+    s = _series_local(date(2026, 11, 11), range(0, 24))  # 16 high + 8 low kWh, 1 kWh a day of credit
+    total = hourly_statistics(s)
+    credited = hourly_credited_energy_statistics(s, SOLAR)
+    net = hourly_net_statistics(s, SOLAR)
+    assert abs(credited[-1]["sum"] - 1.0) < 1e-9 and abs(net[-1]["sum"] - 23.0) < 1e-9
+    for t, c, n in zip(total, credited, net):
+        assert abs(t["sum"] - (c["sum"] + n["sum"])) < 1e-9, "every hour adds up to the consumption"
+    assert credited[1]["sum"] - credited[0]["sum"] == 0.0, "low kWh are not credited while high kWh cover the credit"
+
+
+def test_credit_quarter_from_end_goes_back_to_the_quarter_start():
+    q4 = _midnight(date(2026, 10, 1))
+    assert credit_quarter_from_end(_midnight(date(2026, 11, 11)) + 10 * 3600) == q4 + QUARTER
+    assert credit_quarter_from_end(q4 + QUARTER) == q4 + QUARTER
+    # the value ending at midnight on 1 Jan belongs to the old quarter
+    assert credit_quarter_from_end(_midnight(date(2027, 1, 1))) == q4 + QUARTER

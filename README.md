@@ -64,6 +64,29 @@ priced by the period valid at its start, so earlier hours keep their old prices;
 be added in advance. **Change a price period** corrects one period, **Remove a price period** deletes
 one. Entries saved before price periods keep their price as the first period.
 
+### Energy credit (for example ewz.solarzüri)
+
+Some products credit a fixed amount of energy per year, for example ewz.solarzüri (10 m² of a solar plant =
+800 kWh a year). Enter it in the price period it applies from:
+
+| Option | Meaning |
+| --- | --- |
+| Energy credit | kWh per year. Empty or 0 for none |
+| Credit value, high tariff | What one credited high-tariff kWh is worth: the energy price only, incl. VAT, because grid fees and levies stay due. With a flat price it applies to every kWh |
+| Credit value, low tariff | The same for the low tariff. Empty counts as 0 |
+
+The integration follows the bill: per calendar quarter (and per price period, if one starts inside the
+quarter) the credit is *kWh per year × days with data ÷ days in the year*. It is used against high-tariff kWh
+first, then low-tariff kWh, never more than was used, and spread evenly over those kWh. The cost statistic
+already has the credit deducted; `ewz_energy:consumption_credit` (CHF) shows how much it saved. The running
+quarter is recalculated from its start each day as its credit grows.
+
+With a credit the consumption is also split in two kWh statistics that add up to it:
+`ewz_energy:consumption_credited` (the credited kWh) and `ewz_energy:consumption_net` (the rest). To see the
+credit as its own source in the Energy dashboard, use `consumption_net` as the grid consumption (with the
+cost statistic as its cost) and add `consumption_credited` as a solar panel. This is the bill's arithmetic,
+not measured production, and Home Assistant then counts the credited kWh as self-consumed solar.
+
 ## Install
 
 HACS: add this repository as a custom repository (category *Integration*), install, restart.

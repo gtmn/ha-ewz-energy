@@ -56,14 +56,20 @@
           "price": "Preis (CHF/kWh inkl. MwSt.); mit Hoch-/Niedertarif der Hochtarif",
           "time_of_use": "Hoch-/Niedertarif",
           "price_low": "Niedertarifpreis (CHF/kWh inkl. MwSt.)",
-          "monthly_fee": "Monatliche Gebühr (CHF inkl. MwSt.)"
+          "monthly_fee": "Monatliche Gebühr (CHF inkl. MwSt.)",
+          "credit_kwh_year": "Energiegutschrift (kWh pro Jahr)",
+          "credit_price_high": "Wert der Gutschrift, Hochtarif (CHF/kWh inkl. MwSt.)",
+          "credit_price_low": "Wert der Gutschrift, Niedertarif (CHF/kWh inkl. MwSt.)"
         },
         "data_description": {
           "valid_from": "Datum (Ortszeit), ab dem diese Preise gelten, der Tag selbst eingeschlossen.",
           "price": "Für die Kostenstatistik ewz_energy:consumption_cost im Energie-Dashboard.",
           "time_of_use": "Jede Stunde nach den ewz-Tarifzeiten bepreisen: der Preis oben im Hochtarif (Montag bis Samstag 06.00-22.00 Uhr), der Niedertarifpreis in allen übrigen Stunden. Zusätzlich entstehen die kWh-Statistiken ewz_energy:consumption_day (Hochtarif) und ewz_energy:consumption_night (Niedertarif).",
           "price_low": "Nur mit Hoch-/Niedertarif. Wie auf Ihrem ewz-Tarif (Energie, Netz und Abgaben; ohne die feste monatliche Messgebühr).",
-          "monthly_fee": "Optionale feste Gebühr pro Monat, z. B. die Messgebühr: wird zur Kostenstatistik addiert, gleichmässig auf die Stunden jedes Monats verteilt. 0 lässt sie weg."
+          "monthly_fee": "Optionale feste Gebühr pro Monat, z. B. die Messgebühr: wird zur Kostenstatistik addiert, gleichmässig auf die Stunden jedes Monats verteilt. 0 lässt sie weg.",
+          "credit_kwh_year": "Optional, z. B. ewz.solarzüri. Pro Kalenderquartal anteilig zu den Tagen mit Daten gutgeschrieben, zuerst gegen Hochtarif-kWh, dann gegen Niedertarif-kWh. 0 heisst keine.",
+          "credit_price_high": "Nur mit Energiegutschrift: was eine gutgeschriebene Hochtarif-kWh auf der Rechnung wert ist (der Energiepreis, ohne Netz und Abgaben).",
+          "credit_price_low": "Nur mit Energiegutschrift: was eine gutgeschriebene Niedertarif-kWh auf der Rechnung wert ist."
         }
       },
       "edit_period": {
@@ -79,13 +85,19 @@
           "price": "Preis (CHF/kWh inkl. MwSt.); mit Hoch-/Niedertarif der Hochtarif",
           "time_of_use": "Hoch-/Niedertarif",
           "price_low": "Niedertarifpreis (CHF/kWh inkl. MwSt.)",
-          "monthly_fee": "Monatliche Gebühr (CHF inkl. MwSt.)"
+          "monthly_fee": "Monatliche Gebühr (CHF inkl. MwSt.)",
+          "credit_kwh_year": "Energiegutschrift (kWh pro Jahr)",
+          "credit_price_high": "Wert der Gutschrift, Hochtarif (CHF/kWh inkl. MwSt.)",
+          "credit_price_low": "Wert der Gutschrift, Niedertarif (CHF/kWh inkl. MwSt.)"
         },
         "data_description": {
           "price": "Für die Kostenstatistik ewz_energy:consumption_cost im Energie-Dashboard.",
           "time_of_use": "Jede Stunde nach den ewz-Tarifzeiten bepreisen: der Preis oben im Hochtarif (Montag bis Samstag 06.00-22.00 Uhr), der Niedertarifpreis in allen übrigen Stunden. Zusätzlich entstehen die kWh-Statistiken ewz_energy:consumption_day (Hochtarif) und ewz_energy:consumption_night (Niedertarif).",
           "price_low": "Nur mit Hoch-/Niedertarif. Wie auf Ihrem ewz-Tarif (Energie, Netz und Abgaben; ohne die feste monatliche Messgebühr).",
-          "monthly_fee": "Optionale feste Gebühr pro Monat, z. B. die Messgebühr: wird zur Kostenstatistik addiert, gleichmässig auf die Stunden jedes Monats verteilt. 0 lässt sie weg."
+          "monthly_fee": "Optionale feste Gebühr pro Monat, z. B. die Messgebühr: wird zur Kostenstatistik addiert, gleichmässig auf die Stunden jedes Monats verteilt. 0 lässt sie weg.",
+          "credit_kwh_year": "Optional, z. B. ewz.solarzüri. Pro Kalenderquartal anteilig zu den Tagen mit Daten gutgeschrieben, zuerst gegen Hochtarif-kWh, dann gegen Niedertarif-kWh. 0 heisst keine.",
+          "credit_price_high": "Nur mit Energiegutschrift: was eine gutgeschriebene Hochtarif-kWh auf der Rechnung wert ist (der Energiepreis, ohne Netz und Abgaben).",
+          "credit_price_low": "Nur mit Energiegutschrift: was eine gutgeschriebene Niedertarif-kWh auf der Rechnung wert ist."
         }
       },
       "remove_period": {
@@ -95,6 +107,9 @@
           "period": "Periode"
         }
       }
+    },
+    "error": {
+      "credit_price_missing": "Eine Energiegutschrift braucht ihren Wert für den Hochtarif."
     }
   },
   "entity": {
