@@ -2,12 +2,20 @@
   "config": {
     "step": {
       "user": {
-        "title": "ewz Netz-Privat Anmeldung",
-        "description": "Melde dich mit der E-Mail-Adresse und dem Passwort von energie.ewz.ch an. Konten, die nur AGOV nutzen, werden nicht unterstützt.",
+        "title": "ewz Anmeldung",
+        "description": "Melde dich mit der E-Mail-Adresse und dem Passwort deines Stadt-Zürich-Kontos an, das du für ewz nutzt. Konten, die nur AGOV nutzen, werden nicht unterstützt.",
         "data": {
           "email": "E-Mail",
-          "password": "Passwort"
+          "password": "Passwort",
+          "source": "Portal"
+        },
+        "data_description": {
+          "source": "Wo die Integration die 15-Minuten-Werte liest. Netz-Privat (energie.ewz.ch) ist die ursprüngliche Quelle und hat auch die Einspeisung (Solar). «Mein ewz» (www.ewz.ch) hat nur den Verbrauch, funktioniert aber auch für Konten, die energie.ewz.ch abweist, zum Beispiel ein Konto, das in Mein ewz zu einem Vertrag hinzugefügt wurde. Weist energie.ewz.ch dein Konto ab, wechselt die Einrichtung selbst zu «Mein ewz»."
         }
+      },
+      "portal_switched": {
+        "title": "«Mein ewz» wird verwendet",
+        "description": "Die Anmeldung hat geklappt, aber energie.ewz.ch weist dieses Konto ab und schickt es auf seine Fehlerseite. Das passiert bei Konten, die in «Mein ewz» zu einem Vertrag hinzugefügt wurden. Dasselbe Konto funktioniert bei «Mein ewz» (www.ewz.ch), deshalb liest die Integration die 15-Minuten-Werte dort. «Mein ewz» hat nur den Verbrauch, keine Einspeisung."
       },
       "reauth_confirm": {
         "title": "Erneut anmelden",
@@ -21,7 +29,8 @@
       "invalid_auth": "E-Mail/Passwort wurde vom Portal abgelehnt (oder das Konto nutzt nur AGOV).",
       "cannot_connect": "Das ewz-Portal hat nicht rechtzeitig geantwortet. Es ist langsam, bitte erneut versuchen.",
       "no_lines": "Das Konto hat keine Messpunkte.",
-      "unknown": "Unerwartete Antwort des Portals."
+      "unknown": "Unerwartete Antwort des Portals.",
+      "portal_refused": "Die Anmeldung hat geklappt, aber energie.ewz.ch weist dieses Konto ab (es landet auf der Fehlerseite), und «Mein ewz» nimmt es auch nicht an. Prüfe im Browser, ob dieses Konto die Smart-Meter-Daten in einem der beiden Portale sieht."
     },
     "abort": {
       "already_configured": "Dieses Konto ist bereits eingerichtet.",
@@ -85,6 +94,14 @@
           "name": "Days",
           "description": "How many days to fetch."
         }
+      }
+    }
+  },
+  "selector": {
+    "source": {
+      "options": {
+        "energie": "Netz-Privat (energie.ewz.ch): Verbrauch und Einspeisung",
+        "mein_ewz": "Mein ewz (www.ewz.ch): nur Verbrauch"
       }
     }
   }
