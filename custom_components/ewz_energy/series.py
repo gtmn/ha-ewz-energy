@@ -7,11 +7,12 @@ The interval a value belongs to is therefore ``[end - 900, end)``.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 import csv
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from io import StringIO
-from typing import Any, Callable, Iterable
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from .const import HIGH_TARIFF_DAYS, HIGH_TARIFF_HOURS, HOUR, QUARTER, VALID_STATES
@@ -170,6 +171,150 @@ def hours_in_month(hour: int) -> int:
     return round((nxt.timestamp() - first.timestamp()) / HOUR)
 
 
+# Statistic names that statistics_rows() builds. The keys are the statistic id suffixes ("energy" = none).
+ENERGY_STATISTICS = ("energy", "day", "night", "credited", "net")
+STATISTICS = ("energy", "cost", "credit", "credited", "net", "day", "night")
+
+
+def statistics_rows(
+    series: Series, tariff: Tariff | TariffSchedule | None, wanted: Mapping[str, int | None]
+) -> dict[str, list[dict]]:
+    """Build cumulative hourly rows for several statistics in one pass.
+
+    ``wanted`` maps a name from :data:`STATISTICS` to its ``from_end`` (``None`` = all rows):
+    ``energy`` kWh, ``cost`` CHF (price per hour plus its share of the monthly fee, minus the
+    energy credit), ``credit`` CHF credited, ``credited`` and ``net`` kWh covered / not covered
+    by the credit, ``day`` and ``night`` kWh in the high / low tariff hours. All but ``energy``
+    need ``tariff``.
+
+    Every running sum starts at the first stored value, so the whole series is walked whatever
+    ``from_end`` is; ``from_end`` only limits what is returned (everything from the hour
+    containing that value on). Each hour is converted to local time once and the credit worked
+    out once, whatever is wanted. This is pure Python with no Home Assistant calls, so the
+    integration runs it in the executor: over years of quarter-hours it takes seconds on small
+    hardware.
+    """
+    unknown = set(wanted) - set(STATISTICS)
+    if unknown:
+        raise ValueError(f"unknown statistics {sorted(unknown)}")
+    if tariff is None and set(wanted) - {"energy"}:
+        raise ValueError("only energy can be built without a tariff")
+    out: dict[str, list[dict]] = {key: [] for key in wanted}
+    if not series.data:
+        return out
+    hours = _hour_sums(series)
+    facts = _hour_facts(hours, tariff) if tariff is not None else {}
+    need_shares = tariff is not None and (tariff.has_credit or bool({"credit", "credited", "net"} & set(wanted)))
+    shares = _credited_shares(hours, facts) if need_shares else {}
+    with_credit = tariff is not None and tariff.has_credit
+    first_wanted = {
+        key: None if from_end is None else (from_end - QUARTER) - (from_end - QUARTER) % HOUR
+        for key, from_end in wanted.items()
+    }
+    totals = dict.fromkeys(wanted, 0.0)
+    keys = tuple(wanted)
+    ordered = sorted(hours)
+    last_hour = ordered[-1]
+    for hour in ordered:
+        kwh, count = hours[hour]
+        # An hour that is still filling up is not emitted yet; permanent gaps in older hours are.
+        if count < 4 and hour == last_hour:
+            continue
+        fact = facts.get(hour)
+        share = shares.get(hour, 0.0)
+        start = None
+        for key in keys:
+            if key == "energy":
+                value = kwh
+            elif key == "cost":
+                used = share if with_credit else 0.0
+                value = kwh * fact.price - kwh * used * fact.credit_price + fact.fee
+            elif key == "credit":
+                value = kwh * share * fact.credit_price
+            elif key == "credited":
+                value = kwh * share
+            elif key == "net":
+                value = kwh * (1.0 - share)
+            elif key == "day":
+                value = kwh if fact.high else 0.0
+            else:  # night
+                value = 0.0 if fact.high else kwh
+            totals[key] += value
+            first = first_wanted[key]
+            if first is None or hour >= first:
+                if start is None:
+                    start = datetime.fromtimestamp(hour, tz=timezone.utc)
+                total = round(totals[key], 6)
+                out[key].append({"start": start, "state": total, "sum": total})
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class _HourFact:
+    """What the tariff says about one hour (by hour start), worked out once."""
+
+    tariff: Tariff  # the period's tariff
+    high: bool  # in the high-tariff window (Mon-Sat 06-22 local)
+    counts_high: bool  # priced and credited as high tariff (a flat price: always)
+    price: float
+    credit_price: float
+    fee: float
+    group: tuple[int, int, int]  # (local year, quarter, period) for the energy credit
+    day: date
+
+
+def _hour_facts(hours: Mapping[int, tuple[float, int]], tariff: Tariff | TariffSchedule) -> dict[int, _HourFact]:
+    schedule = isinstance(tariff, TariffSchedule)
+    month_hours: dict[tuple[int, int], int] = {}
+    facts: dict[int, _HourFact] = {}
+    for hour in hours:
+        local = datetime.fromtimestamp(hour, PORTAL_TZ)
+        per = tariff.at(hour) if schedule else tariff
+        high = local.weekday() in HIGH_TARIFF_DAYS and local.hour in HIGH_TARIFF_HOURS
+        counts_high = not per.time_of_use or high
+        fee = 0.0
+        if per.monthly_fee:
+            month = (local.year, local.month)
+            if month not in month_hours:
+                month_hours[month] = hours_in_month(hour)
+            fee = per.monthly_fee / month_hours[month]
+        facts[hour] = _HourFact(
+            tariff=per,
+            high=high,
+            counts_high=counts_high,
+            price=per.price if counts_high else per.low_price,  # type: ignore[arg-type]
+            credit_price=per.credit_price_high if counts_high else per.credit_price_low,
+            fee=fee,
+            group=(local.year, (local.month - 1) // 3, id(per) if schedule else 0),
+            day=local.date(),
+        )
+    return facts
+
+
+def _credited_shares(hours: Mapping[int, tuple[float, int]], facts: Mapping[int, _HourFact]) -> dict[int, float]:
+    quarters: dict[tuple[int, int, int], list[Any]] = {}  # group -> [days, high kWh, low kWh, tariff]
+    for hour, (kwh, _count) in hours.items():
+        fact = facts[hour]
+        q = quarters.get(fact.group)
+        if q is None:
+            q = quarters[fact.group] = [{}, 0.0, 0.0, fact.tariff]
+        q[0].setdefault(fact.day, hour)
+        if fact.counts_high:
+            q[1] += kwh
+        else:
+            q[2] += kwh
+    shares: dict[tuple[int, int, int], tuple[float, float]] = {}
+    for key, (days, high, low, per) in quarters.items():
+        credit = 0.0
+        for day in days:
+            year_days = 366 if (day.year % 4 == 0 and (day.year % 100 != 0 or day.year % 400 == 0)) else 365
+            credit += per.credit_kwh_year / year_days
+        free_high = min(credit, high)
+        free_low = min(credit - free_high, low)
+        shares[key] = (free_high / high if high else 0.0, free_low / low if low else 0.0)
+    return {hour: shares[facts[hour].group][0 if facts[hour].counts_high else 1] for hour in hours}
+
+
 def hourly_statistics(
     series: Series,
     from_end: int | None = None,
@@ -186,19 +331,15 @@ def hourly_statistics(
     :meth:`Tariff.price_at` plus its share of the monthly fee, minus the energy credit,
     and the rows are cost (CHF). With ``tariff`` and ``high`` the rows are the kWh of
     only the high-tariff hours (``high=True``) or only the low-tariff hours (``high=False``).
+    One statistic of :func:`statistics_rows`, which builds several at once.
     """
     if tariff is None:
-        return _hourly(series, from_end, lambda _hour, kwh: kwh)
-    if high is not None:
-        return _hourly(series, from_end, lambda hour, kwh: kwh if tariff.is_high(hour) == high else 0.0)
-    shares = credited_shares(series, tariff) if tariff.has_credit else {}
-    return _hourly(
-        series,
-        from_end,
-        lambda hour, kwh: kwh * tariff.price_at(hour)
-        - kwh * shares.get(hour, 0.0) * tariff.credit_price(hour)
-        + tariff.fee_at(hour),
-    )
+        key = "energy"
+    elif high is None:
+        key = "cost"
+    else:
+        key = "day" if high else "night"
+    return statistics_rows(series, tariff, {key: from_end})[key]
 
 
 def credited_shares(series: Series, tariff: Tariff | TariffSchedule) -> dict[int, float]:
@@ -212,38 +353,13 @@ def credited_shares(series: Series, tariff: Tariff | TariffSchedule) -> dict[int
     1 November), each part of the quarter is credited on its own. Quarters, periods and the
     tariff window all change on full hours, so one share per hour is exact.
     """
-
-    def group(hour: int) -> tuple[int, int, int]:
-        local = datetime.fromtimestamp(hour, PORTAL_TZ)
-        period = id(tariff.at(hour)) if isinstance(tariff, TariffSchedule) else 0
-        return (local.year, (local.month - 1) // 3, period)
-
     hours = _hour_sums(series)
-    quarters: dict[tuple[int, int, int], dict[str, Any]] = {}
-    for hour, (kwh, _count) in hours.items():
-        q = quarters.setdefault(group(hour), {"days": {}, "high": 0.0, "low": 0.0})
-        q["days"].setdefault(datetime.fromtimestamp(hour, PORTAL_TZ).date(), hour)
-        q["high" if tariff.counts_high(hour) else "low"] += kwh
-    shares: dict[tuple[int, int, int], tuple[float, float]] = {}
-    for key, q in quarters.items():
-        credit = 0.0
-        for day, any_hour in q["days"].items():
-            year_days = 366 if (day.year % 4 == 0 and (day.year % 100 != 0 or day.year % 400 == 0)) else 365
-            per = tariff.at(any_hour) if isinstance(tariff, TariffSchedule) else tariff
-            credit += per.credit_kwh_year / year_days
-        free_high = min(credit, q["high"])
-        free_low = min(credit - free_high, q["low"])
-        shares[key] = (free_high / q["high"] if q["high"] else 0.0, free_low / q["low"] if q["low"] else 0.0)
-    return {
-        hour: shares[group(hour)][0 if tariff.counts_high(hour) else 1]
-        for hour in hours
-    }
+    return _credited_shares(hours, _hour_facts(hours, tariff))
 
 
 def hourly_credit_statistics(series: Series, tariff: Tariff | TariffSchedule, from_end: int | None = None) -> list[dict]:
     """Cumulative hourly CHF credited (positive), e.g. the ewz.solarzüri credit."""
-    shares = credited_shares(series, tariff)
-    return _hourly(series, from_end, lambda hour, kwh: kwh * shares.get(hour, 0.0) * tariff.credit_price(hour))
+    return statistics_rows(series, tariff, {"credit": from_end})["credit"]
 
 
 def hourly_credited_energy_statistics(series: Series, tariff: Tariff | TariffSchedule, from_end: int | None = None) -> list[dict]:
@@ -253,14 +369,12 @@ def hourly_credited_energy_statistics(series: Series, tariff: Tariff | TariffSch
     show the credited kWh as a solar source and the rest as the grid. The credit is an entry on the
     bill, not measured production, so these kWh follow the bill's rules (high tariff first, per quarter).
     """
-    shares = credited_shares(series, tariff)
-    return _hourly(series, from_end, lambda hour, kwh: kwh * shares.get(hour, 0.0))
+    return statistics_rows(series, tariff, {"credited": from_end})["credited"]
 
 
 def hourly_net_statistics(series: Series, tariff: Tariff | TariffSchedule, from_end: int | None = None) -> list[dict]:
     """Cumulative hourly kWh not covered by the energy credit (consumption minus credited kWh)."""
-    shares = credited_shares(series, tariff)
-    return _hourly(series, from_end, lambda hour, kwh: kwh * (1.0 - shares.get(hour, 0.0)))
+    return statistics_rows(series, tariff, {"net": from_end})["net"]
 
 
 def credit_quarter_from_end(from_end: int) -> int:
@@ -283,33 +397,6 @@ def _hour_sums(series: Series) -> dict[int, tuple[float, int]]:
         kwh, count = hours.get(hour, (0.0, 0))
         hours[hour] = (kwh + value, count + 1)
     return hours
-
-
-def _hourly(series: Series, from_end: int | None, value_of: Callable[[int, float], float]) -> list[dict]:
-    """Shared cumulative hourly rows; ``value_of(hour start, kWh of that hour)`` maps each hour."""
-    if not series.data:
-        return []
-    hours = _hour_sums(series)
-    ordered = sorted(hours)
-    last_hour = ordered[-1]
-    rows: list[dict] = []
-    total = 0.0
-    first_wanted = None if from_end is None else (from_end - QUARTER) - (from_end - QUARTER) % HOUR
-    for hour in ordered:
-        amount, count = hours[hour]
-        # An hour that is still filling up is not emitted yet; permanent gaps in older hours are.
-        if count < 4 and hour == last_hour:
-            continue
-        total += value_of(hour, amount)
-        if first_wanted is None or hour >= first_wanted:
-            rows.append(
-                {
-                    "start": datetime.fromtimestamp(hour, tz=timezone.utc),
-                    "state": round(total, 6),
-                    "sum": round(total, 6),
-                }
-            )
-    return rows
 
 
 def _local_to_utc_epoch(naive: datetime, previous: int | None) -> int:

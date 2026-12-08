@@ -324,3 +324,37 @@ def test_credit_quarter_from_end_goes_back_to_the_quarter_start():
     assert credit_quarter_from_end(q4 + QUARTER) == q4 + QUARTER
     # the value ending at midnight on 1 Jan belongs to the old quarter
     assert credit_quarter_from_end(_midnight(date(2027, 1, 1))) == q4 + QUARTER
+
+
+def test_statistics_rows_builds_all_at_once_like_one_by_one():
+    # Several months over a price-period change with the credit starting mid-quarter, built in
+    # one pass (what the coordinator publishes) and one statistic at a time.
+    from custom_components.ewz_energy.series import STATISTICS, statistics_rows
+
+    import random
+
+    rnd = random.Random(7)
+    start, end = _midnight(date(2026, 8, 30)), _midnight(date(2026, 12, 3)) + 5 * 3600 + 1800
+    s = Series({t: (round(rnd.random() * 0.3, 3), "W") for t in range(start + QUARTER, end + 1, QUARTER)})
+    sched = TariffSchedule(
+        (
+            (None, Tariff(0.30, 0.20, monthly_fee=7.46)),
+            (_midnight(date(2026, 11, 1)), Tariff(0.29, 0.18, 7.46, 800, 0.10, 0.05)),
+        )
+    )
+    from_end = end - 3 * 86400
+    credit_from = credit_quarter_from_end(from_end)
+    wanted = {k: credit_from if k in ("cost", "credit", "credited", "net") else from_end for k in STATISTICS}
+    rows = statistics_rows(s, sched, wanted)
+    assert rows["energy"] == hourly_statistics(s, from_end)
+    assert rows["cost"] == hourly_statistics(s, credit_from, sched)
+    assert rows["credit"] == hourly_credit_statistics(s, sched, credit_from)
+    assert rows["credited"] == hourly_credited_energy_statistics(s, sched, credit_from)
+    assert rows["net"] == hourly_net_statistics(s, sched, credit_from)
+    assert rows["day"] == hourly_statistics(s, from_end, sched, True)
+    assert rows["night"] == hourly_statistics(s, from_end, sched, False)
+    assert len(rows["energy"]) == 3 * 24, "from the hour of from_end on, without the unfinished last hour"
+    assert rows["credit"][0]["start"] == datetime.fromtimestamp(credit_from - QUARTER, tz=timezone.utc)
+    for e, d, n in zip(rows["energy"], rows["day"], rows["night"]):
+        assert abs(e["sum"] - (d["sum"] + n["sum"])) < 1e-6
+    assert statistics_rows(Series.empty(), sched, wanted) == {k: [] for k in STATISTICS}
