@@ -1,10 +1,16 @@
 import_csv:
   fields:
     path:
-      required: true
-      example: /config/ewz_usage.csv
+      required: false
+      example: /media/ewz_usage.csv
       selector:
         text:
+    content:
+      required: false
+      example: "Date Time|Energy Value|Energy Unit|Power Value|Power Unit"
+      selector:
+        text:
+          multiline: true
     line:
       required: false
       example: Wirk Abgabe
@@ -18,5 +24,5 @@ backfill:
       selector:
         number:
           min: 1
-          max: 800
+          max: 4000
           mode: box

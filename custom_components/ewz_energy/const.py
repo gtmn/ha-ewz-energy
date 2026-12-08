@@ -28,6 +28,10 @@ HIGH_TARIFF_HOURS = range(6, 22)
 CONF_MONTHLY_FEE = "monthly_fee"
 DEFAULT_MONTHLY_FEE = 0.0
 
+# Optional first day to keep (local date, YYYY-MM-DD). Earlier values are never fetched or
+# published, e.g. to continue after statistics imported some other way without counting twice.
+CONF_START_DATE = "start_date"
+
 # Prices that change over time: a list of tariffs (the keys below), each with the local date it
 # applies from (YYYY-MM-DD; None for the first, open-start period).
 CONF_PERIODS = "periods"

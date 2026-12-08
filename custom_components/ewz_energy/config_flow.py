@@ -26,6 +26,7 @@ from .const import (
     CONF_PRICE,
     CONF_PRICE_LOW,
     CONF_REFRESH_HOUR,
+    CONF_START_DATE,
     CONF_TIME_OF_USE,
     CONF_VALID_FROM,
     DEFAULT_MONTHLY_FEE,
@@ -155,6 +156,7 @@ class EwzOptionsFlow(OptionsFlow):
     def _save(self, periods: list[dict[str, Any]] | None = None, general: dict[str, Any] | None = None) -> ConfigFlowResult:
         opts = {k: v for k, v in self.config_entry.options.items() if k not in TARIFF_KEYS}
         if general is not None:
+            opts.pop(CONF_START_DATE, None)  # cleared unless given again
             opts.update(general)
         periods = self._periods() if periods is None else periods
         opts[CONF_PERIODS] = sorted(periods, key=lambda p: p.get(CONF_VALID_FROM) or "")
@@ -194,6 +196,7 @@ class EwzOptionsFlow(OptionsFlow):
                     vol.Required(CONF_REFRESH_HOUR, default=current.get(CONF_REFRESH_HOUR, DEFAULT_REFRESH_HOUR)): vol.All(
                         vol.Coerce(int), vol.Range(min=0, max=23)
                     ),
+                    _optional(CONF_START_DATE, current): DateSelector(),
                 }
             ),
         )

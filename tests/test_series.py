@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone
 
 from custom_components.ewz_energy.api import format_portal_time, parse_mp_tree
-from custom_components.ewz_energy.coordinator import tariff_from_options
+from custom_components.ewz_energy.coordinator import start_date_from_options, tariff_from_options
 from custom_components.ewz_energy.series import PORTAL_TZ, Series, Tariff, hourly_statistics, hours_in_month, parse_portal_csv
 
 CSV = (
@@ -237,6 +237,36 @@ def test_schedule_from_options_layouts():
     # with only dated periods, earlier hours use the first one
     dated = schedule_from_options({"periods": [{"valid_from": "2026-11-05", "price": 0.2}]})
     assert dated.at(0).price == 0.2
+
+
+# ---- history and import -------------------------------------------------------------------
+
+
+def test_start_date_from_options():
+    assert start_date_from_options({}) is None
+    assert start_date_from_options({"start_date": "2026-11-04"}) == date(2026, 11, 4)
+
+
+def test_prune_before():
+    s = _series_local(date(2026, 11, 3), range(0, 24))
+    s.merge(_series_local(date(2026, 11, 4), range(0, 24)).latest(96))
+    assert s.prune_before(_midnight(date(2026, 11, 4)) + 900)
+    assert min(s.data) == _midnight(date(2026, 11, 4)) + 900 and len(s.data) == 96
+    assert not s.prune_before(_midnight(date(2026, 11, 4)) + 900)
+
+
+def test_meter_export_format_is_read_too():
+    text = (
+        "\ufeffDate Time|Energy Value|Energy Unit|Power Value|Power Unit\n"
+        "25.10.2026 02:45|0.5|kWh|2.0|kW\n"
+        "25.10.2026 03:00|0.6|kWh|2.4|kW\n"   # last summer-time quarter
+        "25.10.2026 02:15|0.7|kWh|2.8|kW\n"   # winter time begins
+        "25.10.2026 02:30|0.8|kWh|3.2|kW\n"
+    )
+    name, rows = parse_portal_csv(text)
+    assert name is None and [r[1] for r in rows] == [0.5, 0.6, 0.7, 0.8]
+    ends = [r[0] for r in rows]
+    assert all(b - a == 900 for a, b in zip(ends, ends[1:])) and all(r[2] == "W" for r in rows)
 
 
 # ---- energy credit (e.g. ewz.solarzüri) ---------------------------------------------------

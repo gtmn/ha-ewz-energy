@@ -27,12 +27,12 @@
     "step": {
       "init": {
         "title": "ewz Energy options",
-        "menu_options": { "general": "General: refresh hour", "add_period": "Add a price period (prices from a date on)", "edit_period": "Change a price period", "remove_period": "Remove a price period" }
+        "menu_options": { "general": "General: refresh hour, first day to keep", "add_period": "Add a price period (prices from a date on)", "edit_period": "Change a price period", "remove_period": "Remove a price period" }
       },
       "general": {
         "title": "General",
-        "data": { "refresh_hour": "Daily refresh hour (0-23, local time)" },
-        "data_description": { "refresh_hour": "The portal publishes the previous day after midnight, so the integration asks once a day (default 01:00)." }
+        "data": { "refresh_hour": "Daily refresh hour (0-23, local time)", "start_date": "First day to keep" },
+        "data_description": { "refresh_hour": "The portal publishes the previous day after midnight, so the integration asks once a day (default 01:00).", "start_date": "Optional. Nothing earlier is fetched, stored or published, e.g. to continue after statistics imported some other way without counting a day twice. Moving it earlier fetches the missing days." }
       },
       "add_period": {
         "title": "Add a price period",

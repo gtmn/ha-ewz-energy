@@ -33,7 +33,7 @@
       "init": {
         "title": "ewz Energy Optionen",
         "menu_options": {
-          "general": "Allgemein: Abfragezeit",
+          "general": "Allgemein: Abfragezeit, erster Tag",
           "add_period": "Preisperiode hinzufügen (Preise ab einem Datum)",
           "edit_period": "Preisperiode ändern",
           "remove_period": "Preisperiode entfernen"
@@ -42,10 +42,12 @@
       "general": {
         "title": "Allgemein",
         "data": {
-          "refresh_hour": "Tägliche Aktualisierung um (Stunde 0-23)"
+          "refresh_hour": "Tägliche Aktualisierung um (Stunde 0-23)",
+          "start_date": "Erster Tag"
         },
         "data_description": {
-          "refresh_hour": "Das Portal veröffentlicht den Vortag nach Mitternacht, daher wird einmal täglich abgefragt (Standard 01:00)."
+          "refresh_hour": "Das Portal veröffentlicht den Vortag nach Mitternacht, daher wird einmal täglich abgefragt (Standard 01:00).",
+          "start_date": "Optional. Nichts davor wird abgefragt, gespeichert oder veröffentlicht, z. B. um nach anders importierten Statistiken weiterzufahren, ohne einen Tag doppelt zu zählen. Ein früherer Tag holt die fehlenden Tage nach."
         }
       },
       "add_period": {

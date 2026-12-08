@@ -20,7 +20,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import asy
 from custom_components.ewz_energy.const import DOMAIN
 from custom_components.ewz_energy.series import hours_in_month
 
-from .fake_portal import FakePortal
+from .fake_portal import FakePortal, _pad
 
 @pytest.fixture
 async def portal(socket_enabled, aiohttp_server):
@@ -270,6 +270,34 @@ async def test_high_low_kwh_statistics_and_monthly_fee(recorder_mock: Recorder, 
     assert abs(stats["ewz_energy:consumption_cost"][-1]["sum"] - stats["ewz_energy:consumption"][-1]["sum"] * 0.25) < 1e-6
 
 
+async def test_start_date_limits_fetch_and_statistics(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
+    zurich = ZoneInfo("Europe/Zurich")
+    start = (dt_util.now(zurich) - timedelta(days=2)).date()
+    first_kept = datetime(start.year, start.month, start.day, tzinfo=zurich)
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"email": portal.email, "password": portal.password}, unique_id="a@b.ch",
+        options={"start_date": start.isoformat()},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    state = next(iter(entry.runtime_data.lines.values()))
+    assert min(state.series.data) == int(first_kept.timestamp()) + 900
+    stats = await _stats(hass, ["ewz_energy:consumption"])
+    rows = stats["ewz_energy:consumption"]
+    assert rows[0]["start"] >= first_kept.timestamp()
+
+    # moving the start date later prunes the stored series and clears the older statistics
+    later = start + timedelta(days=1)
+    hass.config_entries.async_update_entry(entry, options={"start_date": later.isoformat()})
+    await hass.async_block_till_done()
+    later_kept = datetime(later.year, later.month, later.day, tzinfo=zurich)
+    state = next(iter(entry.runtime_data.lines.values()))
+    assert min(state.series.data) == int(later_kept.timestamp()) + 900
+    stats = await _stats(hass, ["ewz_energy:consumption"])
+    assert stats["ewz_energy:consumption"][0]["start"] >= later_kept.timestamp()
+
+
 async def test_price_periods_through_the_options_menu(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
     entry = MockConfigEntry(
         domain=DOMAIN, data={"email": portal.email, "password": portal.password}, unique_id="a@b.ch",
@@ -304,6 +332,50 @@ async def test_price_periods_through_the_options_menu(recorder_mock: Recorder, h
     stats = await _stats(hass, ["ewz_energy:consumption_cost"])
     assert abs(stats["ewz_energy:consumption_cost"][-1]["sum"] - kwh * 0.2) < 1e-4
     assert entry.options["refresh_hour"] == 1, "general options survive"
+
+
+
+async def test_import_csv_content_in_meter_export_format(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
+    await _setup(hass, portal)
+    text = "Date Time|Energy Value|Energy Unit|Power Value|Power Unit\n" + "".join(
+        f"01.01.2026 {h:02d}:{m:02d}|0.250|kWh|1.0|kW\n" for h, m in ((0, 15), (0, 30), (0, 45), (1, 0))
+    )
+    res = await hass.services.async_call(DOMAIN, "import_csv", {"content": text}, blocking=True, return_response=True)
+    assert res["rows_in_file"] == 4 and res["values_added_or_changed"] == 4
+    await async_wait_recording_done(hass)
+    stats = await hass.async_add_executor_job(
+        lambda: statistics_during_period(
+            hass, datetime(2025, 12, 31, tzinfo=timezone.utc), datetime(2026, 1, 2, tzinfo=timezone.utc), {"ewz_energy:consumption"}, "hour", None, {"sum"}
+        )
+    )
+    assert [round(r["sum"], 3) for r in stats["ewz_energy:consumption"]] == [1.0]
+
+
+async def test_moving_the_start_date_earlier_fetches_older_days(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):
+    zurich = ZoneInfo("Europe/Zurich")
+    start = (dt_util.now(zurich) - timedelta(days=2)).date()
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={"email": portal.email, "password": portal.password}, unique_id="a@b.ch",
+        options={"start_date": start.isoformat()},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(next(iter(entry.runtime_data.lines.values())).series.data) == 2 * 96
+    # earlier than any data (the fake portal has 5 days): every older day is fetched once
+    earlier = start - timedelta(days=30)
+    hass.config_entries.async_update_entry(entry, options={"start_date": earlier.isoformat()})
+    await hass.async_block_till_done()
+    state = next(iter(entry.runtime_data.lines.values()))
+    assert len(state.series.data) == 5 * 96, "all older days fetched"
+    stats = await _stats(hass, ["ewz_energy:consumption"])
+    assert abs(stats["ewz_energy:consumption"][-1]["sum"] - 5 * 96 * 0.1) < 1e-6, "statistics rebuilt with them"
+    # a later refresh does not ask for the (empty) older range again
+    calls = len(portal.data_calls)
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    oldest = dt_util.now(zurich) - timedelta(days=5)
+    assert all(datetime.fromisoformat(_pad(a)) >= oldest for a, _b in portal.data_calls[calls:])
 
 
 async def test_energy_credit_statistics_and_options_error(recorder_mock: Recorder, hass: HomeAssistant, enable_custom_integrations, portal, patch_base):

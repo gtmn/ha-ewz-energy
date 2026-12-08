@@ -44,6 +44,10 @@ class Series:
     def last_end(self) -> int | None:
         return max(self.data) if self.data else None
 
+    @property
+    def first_end(self) -> int | None:
+        return min(self.data) if self.data else None
+
     def merge(self, items: Iterable[tuple[int, float, str]]) -> int | None:
         """Merge values; return the earliest interval END whose value changed (or None)."""
         earliest: int | None = None
@@ -59,6 +63,13 @@ class Series:
     def latest(self, count: int) -> list[tuple[int, float, str]]:
         """Return the newest ``count`` values, newest last."""
         return [(t, *self.data[t]) for t in sorted(self.data)[-count:]]
+
+    def prune_before(self, min_end: int) -> bool:
+        """Drop values whose interval ends before ``min_end``. Returns True if anything was dropped."""
+        old = [t for t in self.data if t < min_end]
+        for t in old:
+            del self.data[t]
+        return bool(old)
 
 
 @dataclass(frozen=True, slots=True)
@@ -428,10 +439,13 @@ def parse_portal_csv(text: str) -> tuple[str | None, list[tuple[int, float, str]
     header line (e.g. ``Wirk Abgabe``). Rows in state F (future placeholders) are kept
     here and dropped by :meth:`Series.merge`.
     """
+    text = text.lstrip("\ufeff")
+    if text.startswith("Date Time|"):
+        return None, _parse_meter_export(text)
     name: str | None = None
     rows: list[tuple[int, float, str]] = []
     previous: int | None = None
-    for rec in csv.reader(StringIO(text.lstrip("\ufeff")), delimiter=";"):
+    for rec in csv.reader(StringIO(text), delimiter=";"):
         if not rec:
             continue
         first = rec[0].strip()
@@ -450,6 +464,34 @@ def parse_portal_csv(text: str) -> tuple[str | None, list[tuple[int, float, str]
         previous = end
         rows.append((end, value, rec[3].strip()))
     return name, rows
+
+
+def _parse_meter_export(text: str) -> list[tuple[int, float, str]]:
+    """The smart-meter export of «Mein ewz» / the meter data download:
+
+    ``Date Time|Energy Value|Energy Unit|Power Value|Power Unit`` with rows like
+    ``01.02.2026 00:15|0.041|kWh|0.164|kW`` (local time, END of the interval, no state column).
+    """
+    rows: list[tuple[int, float, str]] = []
+    previous: int | None = None
+    for line in text.splitlines()[1:]:
+        parts = line.strip().split("|")
+        if len(parts) < 3 or parts[2].strip() != "kWh":
+            continue
+        try:
+            local = datetime.strptime(parts[0].strip(), "%d.%m.%Y %H:%M")
+            value = float(parts[1])
+        except ValueError:
+            continue
+        end = _local_to_utc_epoch(local, previous)
+        previous = end
+        rows.append((end, value, "W"))
+    return rows
+
+
+def local_midnight_epoch(day: date) -> int:
+    """Return the UTC epoch of 00:00 Zurich time on ``day``."""
+    return int(datetime(day.year, day.month, day.day, tzinfo=PORTAL_TZ).timestamp())
 
 
 def day_bounds(now: datetime, days_back: int) -> tuple[datetime, datetime]:
