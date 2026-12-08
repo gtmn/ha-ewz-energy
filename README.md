@@ -1,8 +1,21 @@
 # ewz Energy for Home Assistant
 
 Smart-meter data of **ewz (Stadt Zürich)** in Home Assistant. ewz has no public API, so this
-integration logs in to the customer portal (`energie.ewz.ch`, Stadt Zürich single sign-on) the way a
-browser does and reads the same JSON the portal's table view uses. No headless browser needed.
+integration logs in to a customer portal (Stadt Zürich single sign-on) the way a browser does and reads
+the same JSON the portal's pages use. No headless browser needed.
+
+Two portals are supported; you pick one during setup:
+
+| Portal | Notes |
+| --- | --- |
+| **Netz-Privat** (`energie.ewz.ch`) | The original source and the default. Consumption **and feed-in** (solar). Values carry a state (measured or estimated) |
+| **Mein ewz** (`www.ewz.ch`) | **Consumption only**. Serves accounts that `energie.ewz.ch` refuses, such as an account added to a contract in Mein ewz. Same 15 minute consumption values, from 2024 to the end of yesterday. No measured/estimated state |
+
+**Which one?** Keep the default. If you can see your data on `energie.ewz.ch` in a browser, that is the
+right portal. Some accounts are sent to an error page right after logging in there; this was seen with an
+account added to a contract with the *user* role (other roles are not tested yet). In that case setup tries
+**Mein ewz** with the same login by itself, says so, and continues with it. You can also choose Mein ewz
+directly.
 
 ## What you get
 
@@ -93,8 +106,16 @@ HACS: add this repository as a custom repository (category *Integration*), insta
 Manual: copy `custom_components/ewz_energy` into your config folder, restart.
 
 Then *Settings → Devices & services → Add integration → ewz Energy* and enter the e-mail address and
-password you use on `energie.ewz.ch`. Accounts that only log in with **AGOV** or the Zürich Access App
+password of your Stadt Zürich account (the one you use on `energie.ewz.ch` or «Mein ewz»), and the
+portal. Accounts that only log in with **AGOV** or the Zürich Access App
 are not supported (those need a phone approval each time).
+
+**Tip: use a separate account.** In «Mein ewz» the contract owner can add other Stadt Zürich accounts to
+the contract, as admin or as user. Create a separate account with the **user** role for this integration,
+so your own login is never stored in Home Assistant. Such an account works with the **Mein ewz** portal
+(setup switches to it by itself, because `energie.ewz.ch` refuses it); feed-in is then not available.
+Note that a user-role account can still see the invoices, the address and the contract details, so it is
+not limited to energy data.
 
 The portal is slow: the first setup can take 10 to 30 seconds.
 
@@ -132,13 +153,17 @@ older days once.
 
 ## Privacy
 
-Your e-mail and password are stored in the config entry only. The meter number is never used for
-entity ids or logs. Nothing leaves your Home Assistant except requests to `energie.ewz.ch` and
-`login.stadt-zuerich.ch`.
+Your e-mail and password are stored in the config entry only, in plain text like every Home Assistant
+config entry (and therefore also in Home Assistant backups). See the tip on a separate account above.
+The meter number is never used for entity ids or logs. Nothing leaves your Home Assistant except requests
+to the chosen portal (`energie.ewz.ch` or `www.ewz.ch`) and `login.stadt-zuerich.ch`.
 
 ## How it works (for contributors)
 
 * `api.py`: login (OIDC form post with CSRF token), session reuse, automatic re-login, JSON endpoint.
+  `MeinEwzClient` reads «Mein ewz» instead: remote functions on `/services/magellan/function.json`
+  (`getAffiliationsAndMkUser` → business partner, `getSignedPayloadForSmartMeterData` → signed ticket with
+  the installations, `getSmartMeterData` → 15 minute values, at most 7 days per call).
 * `series.py`: the stored 15 minute series, CSV parser, hourly cumulative statistics. A timestamp is the
   **end** of its interval (same as in the portal CSV).
 * `coordinator.py`: refresh, local storage, statistics import.

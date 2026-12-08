@@ -17,8 +17,17 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from .api import EwzClient
-from .const import BASE_URL, DOMAIN, SERVICE_BACKFILL, SERVICE_IMPORT_CSV
+from .api import make_client
+from .const import (
+    BASE_URL,
+    CONF_SOURCE,
+    DEFAULT_SOURCE,
+    DOMAIN,
+    MEIN_EWZ_URL,
+    SERVICE_BACKFILL,
+    SERVICE_IMPORT_CSV,
+    SOURCE_MEIN_EWZ,
+)
 from .coordinator import EwzCoordinator
 from .series import parse_portal_csv
 
@@ -87,7 +96,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up from a config entry."""
     session = async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar(unsafe=True))
-    client = EwzClient(session, entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD], BASE_URL)
+    source = entry.data.get(CONF_SOURCE, DEFAULT_SOURCE)
+    client = make_client(
+        session, entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD], source,
+        MEIN_EWZ_URL if source == SOURCE_MEIN_EWZ else BASE_URL,
+    )
     coordinator = EwzCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator

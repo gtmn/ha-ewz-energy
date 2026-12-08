@@ -7,6 +7,15 @@ from datetime import timedelta
 DOMAIN = "ewz_energy"
 
 BASE_URL = "https://energie.ewz.ch"
+MEIN_EWZ_URL = "https://www.ewz.ch"
+
+# Which portal to read: the Netz-Privat portal (energie.ewz.ch, the original source) or «Mein ewz»
+# (www.ewz.ch), which also serves accounts that energie.ewz.ch refuses (seen with an account added to
+# a contract with the "user" role).
+CONF_SOURCE = "source"
+SOURCE_ENERGIE = "energie"
+SOURCE_MEIN_EWZ = "mein_ewz"
+DEFAULT_SOURCE = SOURCE_ENERGIE
 
 CONF_REFRESH_HOUR = "refresh_hour"
 CONF_PRICE = "price"

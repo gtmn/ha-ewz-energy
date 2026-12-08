@@ -2,10 +2,12 @@
   "config": {
     "step": {
       "user": {
-        "title": "ewz Netz-Privat login",
-        "description": "Log in with the e-mail address and password you use on energie.ewz.ch. AGOV-only accounts are not supported.",
-        "data": { "email": "E-mail", "password": "Password" }
+        "title": "ewz login",
+        "description": "Log in with the e-mail address and password of your Stadt Zürich account that you use for ewz. AGOV-only accounts are not supported.",
+        "data": { "email": "E-mail", "password": "Password", "source": "Portal" },
+        "data_description": { "source": "Where the integration reads the 15 minute values. Netz-Privat (energie.ewz.ch) is the original source and also has feed-in (solar). «Mein ewz» (www.ewz.ch) has consumption only, but also serves accounts that energie.ewz.ch refuses, such as an account added to a contract in Mein ewz. If energie.ewz.ch refuses your account, setup switches to «Mein ewz» by itself." }
       },
+      "portal_switched": { "title": "Using «Mein ewz»", "description": "The login worked, but energie.ewz.ch refused this account and sent it to its error page. This happens with accounts added to a contract in «Mein ewz». The same account works on «Mein ewz» (www.ewz.ch), so the integration reads the 15 minute values from there. «Mein ewz» has consumption only, no feed-in." },
       "reauth_confirm": {
         "title": "Log in again",
         "description": "The ewz portal rejected the saved password for {email}.",
@@ -16,7 +18,8 @@
       "invalid_auth": "The portal rejected this e-mail/password (or the account uses AGOV only).",
       "cannot_connect": "The ewz portal did not answer in time. It is slow; try again.",
       "no_lines": "The account has no measuring points.",
-      "unknown": "Unexpected answer from the portal."
+      "unknown": "Unexpected answer from the portal.",
+      "portal_refused": "The login worked, but energie.ewz.ch refused this account (it sends it to its error page), and «Mein ewz» did not accept it either. Check in a browser that this account can see the smart-meter data on one of the two portals."
     },
     "abort": {
       "already_configured": "This account is already set up.",
@@ -82,6 +85,11 @@
       "name": "Backfill",
       "description": "Fetch the last days from the portal again and rebuild the statistics.",
       "fields": { "days": { "name": "Days", "description": "How many days to fetch." } }
+    }
+  },
+  "selector": {
+    "source": {
+      "options": { "energie": "Netz-Privat (energie.ewz.ch): consumption and feed-in", "mein_ewz": "Mein ewz (www.ewz.ch): consumption only" }
     }
   }
 }

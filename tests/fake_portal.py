@@ -39,6 +39,7 @@ class FakePortal:
         # interval END (UTC) -> (kWh, state)
         self.values: dict[datetime, tuple[float, str]] = {}
         self.expire_next = False
+        self.refuse_after_login = False  # like energie.ewz.ch for accounts added in Mein ewz
 
     def fill(self, first_end: datetime, count: int, value=0.1, state="W") -> None:
         for i in range(count):
@@ -47,6 +48,7 @@ class FakePortal:
     def app(self) -> web.Application:
         app = web.Application()
         app.router.add_get("/privat/analytics", self.analytics)
+        app.router.add_get("/de/meta/fehlermeldung-sso.html", self.sso_error)
         app.router.add_get("/login/op/auth", self.login_page)
         app.router.add_post("/login/op/auth", self.login_post)
         app.router.add_get("/privat/sidebarMultiMp/rlm", self.sidebar)
@@ -61,6 +63,9 @@ class FakePortal:
             return web.Response(text="<title>Webportal</title>")
         raise web.HTTPFound("/login/op/auth")
 
+    async def sso_error(self, request):
+        return web.Response(text="<title>Fehlermeldung SSO</title>", content_type="text/html")
+
     async def login_page(self, request):
         return web.Response(text=LOGIN_HTML, content_type="text/html")
 
@@ -71,7 +76,7 @@ class FakePortal:
         self.logins += 1
         sid = f"s{self.logins}"
         self.sessions.add(sid)
-        resp = web.HTTPFound("/privat/analytics")
+        resp = web.HTTPFound("/de/meta/fehlermeldung-sso.html" if self.refuse_after_login else "/privat/analytics")
         resp.set_cookie("sid", sid)
         raise resp
 
