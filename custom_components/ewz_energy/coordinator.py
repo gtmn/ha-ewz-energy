@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections.abc import Mapping
+import asyncio
 from datetime import date, datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
@@ -87,6 +88,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         self._store: Store[dict] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self._lines: dict[str, LineState] = {}
         self._loaded = False
+        self._publish_lock = asyncio.Lock()
         self._gap_checked: str | None = None  # start date whose older days were already fetched once
         self._rebuild_stats = True  # also reprices the cost statistic after a price change
 
@@ -159,12 +161,15 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         return lines
 
     async def _async_save(self) -> None:
+        # Years of quarter-hours: sort and convert them in the executor, from copies.
+        copies = {k: Series(dict(v.series.data)) for k, v in self._lines.items()}
+        series = await self.hass.async_add_executor_job(lambda: {k: s.to_json() for k, s in copies.items()})
         await self._store.async_save(
             {
                 "stats_layout": STATS_LAYOUT,
                 "published": {"start": self._start_key()},
                 "gap_checked": self._gap_checked,
-                "series": {k: v.series.to_json() for k, v in self._lines.items()},
+                "series": series,
             }
         )
 
@@ -187,7 +192,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         now = dt_util.utcnow()
         if self._rebuild_stats:
             for state in self._lines.values():
-                self._push_statistics(state, None)
+                await self._async_push_statistics(state, None)
             self._rebuild_stats = False
         for state in self._lines.values():
             last = state.series.last_end
@@ -226,39 +231,56 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
             except (EwzConnectionError, EwzApiError) as err:
                 raise UpdateFailed(f"{state.line.name}: {err}") from err
             if self._rebuild_stats:
-                self._push_statistics(state, None)
+                await self._async_push_statistics(state, None)
             elif earliest is not None:
-                self._push_statistics(state, earliest)
+                await self._async_push_statistics(state, earliest)
         self._rebuild_stats = False
         self._gap_checked = self._start_key()
         await self._async_save()
         return self._lines
 
     # ---- statistics ---------------------------------------------------
-    def _push_statistics(self, state: LineState, from_end: int | None = None) -> None:
-        rows = hourly_statistics(state.series, from_end)
-        if not rows:
-            return
-        metadata = {
-            "mean_type": StatisticMeanType.NONE,
-            "has_sum": True,
-            "name": f"ewz {state.line.name}",
-            "source": DOMAIN,
-            "statistic_id": state.statistic_id,
-            "unit_class": "energy",
-            "unit_of_measurement": "kWh",
-        }
-        async_add_external_statistics(self.hass, metadata, rows)  # type: ignore[arg-type]
-        if state.line.kind == "consumption":
-            # The Energy dashboard cannot price an external statistic with a fixed price, so
-            # publish the cost as its own cumulative statistic (select it as "cost" there).
-            cost_rows = [{**r, "state": r["state"] * self.price, "sum": r["sum"] * self.price} for r in rows]
-            async_add_external_statistics(
-                self.hass,
-                {**metadata, "name": f"ewz {state.line.name} cost", "statistic_id": f"{state.statistic_id}_cost",
-                 "unit_class": None, "unit_of_measurement": "CHF"},
-                cost_rows,  # type: ignore[arg-type]
-            )
+    async def _async_push_statistics(self, state: LineState, from_end: int | None = None) -> None:
+        """Publish the line's statistics from ``from_end`` on (``None``: all of them).
+
+        Every running sum starts at the first stored value, so the rows are built from the whole
+        series: seconds of CPU over years of data on small hardware. That runs in the executor,
+        from a copy of the series; one push at a time, so a later push is never overwritten by an
+        earlier one.
+        """
+        consumption = state.line.kind == "consumption"
+        price = self.price
+        async with self._publish_lock:
+            copy = Series(dict(state.series.data))
+
+            def build() -> dict[str, list[dict]]:
+                rows = {"energy": hourly_statistics(copy, from_end)}
+                if consumption:
+                    rows["cost"] = [{**r, "state": r["state"] * price, "sum": r["sum"] * price} for r in rows["energy"]]
+                return rows
+
+            rows = await self.hass.async_add_executor_job(build)
+            if not rows["energy"]:
+                return
+            metadata = {
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": f"ewz {state.line.name}",
+                "source": DOMAIN,
+                "statistic_id": state.statistic_id,
+                "unit_class": "energy",
+                "unit_of_measurement": "kWh",
+            }
+            async_add_external_statistics(self.hass, metadata, rows["energy"])  # type: ignore[arg-type]
+            if "cost" in rows:
+                # The Energy dashboard cannot price an external statistic with a fixed price, so
+                # publish the cost as its own cumulative statistic (select it as "cost" there).
+                async_add_external_statistics(
+                    self.hass,
+                    {**metadata, "name": f"ewz {state.line.name} cost", "statistic_id": f"{state.statistic_id}_cost",
+                     "unit_class": None, "unit_of_measurement": "CHF"},
+                    rows["cost"],  # type: ignore[arg-type]
+                )
 
     # ---- services ------------------------------------------------------
     async def async_import_rows(self, line_id: str, rows: list[tuple[int, float, str]]) -> int:
@@ -268,7 +290,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
         before = dict(state.series.data)
         earliest = state.series.merge(self._keep(list(rows)))
         if earliest is not None:
-            self._push_statistics(state, None)  # full rebuild: imported data may predate stored data
+            await self._async_push_statistics(state, None)  # full rebuild: imported data may predate stored data
             await self._async_save()
             self.async_set_updated_data(self._lines)
         return sum(1 for k, v in state.series.data.items() if before.get(k) != v)
@@ -285,7 +307,7 @@ class EwzCoordinator(DataUpdateCoordinator[dict[str, LineState]]):
                 await self._fetch_range(state, start, end)
             except EwzAuthError as err:
                 raise ConfigEntryAuthFailed(str(err)) from err
-            self._push_statistics(state, None)
+            await self._async_push_statistics(state, None)
             result[lid] = len(state.series.data) - before
         await self._async_save()
         self.async_set_updated_data(self._lines)
